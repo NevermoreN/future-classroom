@@ -171,7 +171,7 @@ pub(crate) fn interactive() -> Result<u32> {
             MB_ICONERROR,
         ),
         Err(LifecycleError::ShellIntegration) => (
-            "安装操作已完成，但桌面或开始菜单快捷方式未完成。请检查同名快捷方式，安装或修复可重新创建启动项。".to_owned(),
+            "安装维护操作已完成，但登录启动项、维护入口或快捷方式未全部处理完成。请查看全局设置中的登录自启动，或重新运行安装包。".to_owned(),
             MB_ICONERROR,
         ),
         Err(_) => (

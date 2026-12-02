@@ -12,8 +12,7 @@ use std::{
     process::Command,
 };
 
-const ARP: &str =
-    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FutureClassroom-99378807";
+use crate::system::INSTALLER_ENTRY as ARP;
 fn io<T>(v: std::io::Result<T>) -> Result<T> {
     v.map_err(|e| LifecycleError::Native(HRESULT::from_win32(e.raw_os_error().unwrap_or(1) as u32)))
 }

@@ -68,7 +68,15 @@ pub fn run_setup(command: SetupCommand) -> Result<u32> {
                 error.code().0 as u32
             );
         }
-        if maintenance.is_err() || shortcuts.is_err() {
+        let logon = if command != SetupCommand::Uninstall && maintenance.is_ok() {
+            initialize_installed_logon()
+        } else {
+            Ok(())
+        };
+        if let Err(error) = &logon {
+            eprintln!("setup_logon_registration_incomplete {error:?}");
+        }
+        if maintenance.is_err() || shortcuts.is_err() || logon.is_err() {
             return Err(LifecycleError::ShellIntegration);
         }
         Ok(0)
@@ -76,6 +84,20 @@ pub fn run_setup(command: SetupCommand) -> Result<u32> {
         Ok(result.install_return)
     } else {
         Err(LifecycleError::Unsettled)
+    }
+}
+
+fn initialize_installed_logon() -> Result<()> {
+    let executable = crate::system::DataPaths::installed_bootstrap_for_current_user()?;
+    let status = std::process::Command::new(&executable)
+        .arg("--initialize-installed-logon")
+        .current_dir(executable.parent().ok_or(LifecycleError::Invalid)?)
+        .status()
+        .map_err(|_| LifecycleError::ShellIntegration)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(LifecycleError::ShellIntegration)
     }
 }
 

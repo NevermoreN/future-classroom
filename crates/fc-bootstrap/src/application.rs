@@ -6496,11 +6496,9 @@ fn run_at(paths: DataPaths, autostart: bool, probe: bool) -> std::result::Result
     }
     Ok(())
 }
-fn run_at_inner(
-    paths: DataPaths,
-    autostart: bool,
-    probe: bool,
-) -> std::result::Result<bool, String> {
+fn prepare_runtime(
+    paths: &DataPaths,
+) -> std::result::Result<fc_windows::materials::files::PinnedDirectory, String> {
     // A torn cold switch may have deliberately moved state/teachers away. Do
     // not create empty replacements before checking its durable journal.
     if paths
@@ -6520,8 +6518,43 @@ fn run_at_inner(
     paths
         .prepare_instance_runtime()
         .map_err(|_| "实例运行目录权限不符合要求，需要修复".to_owned())?;
-    let _runtime = fc_windows::materials::files::PinnedDirectory::open(&paths.runtime())
-        .map_err(|_| "实例运行目录不是受控本地目录".to_owned())?;
+    fc_windows::materials::files::PinnedDirectory::open(&paths.runtime())
+        .map_err(|_| "实例运行目录不是受控本地目录".to_owned())
+}
+
+/// Invoked by the sealed Setup only after MSI commits, before either launcher
+/// starts the resident classroom. No interactive host or management account is needed.
+pub fn initialize_installed_logon() -> std::result::Result<(), String> {
+    crate::installation_startup::run(|| {
+        let paths = DataPaths::program_data().map_err(|error| error.to_string())?;
+        let _runtime = prepare_runtime(&paths)?;
+        let _instance = InstanceGuard::acquire(paths.root()).map_err(|error| error.to_string())?;
+        fc_windows::system::RunAtLogin::initialize_installed_default(|| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let active = || Instant::now() < deadline;
+            fc_bootstrap::local_data_migration::migrate_before_open(&paths, &active)
+                .map_err(|_| std::io::Error::other("无法核对保留的旧资料"))?;
+            let mut backend =
+                open_reconciled_backend(&paths, Arc::new(CurrentClock::new()), &active)
+                    .map_err(|error| std::io::Error::other(error_text(&error)))?;
+            let state = backend.autostart_reconciliation_status();
+            backend
+                .close()
+                .map_err(|_| std::io::Error::other("无法关闭安装设置读取器"))?;
+            state
+                .map(|state| state.enabled_at_logon())
+                .map_err(|_| std::io::Error::other("无法读取已保存的登录自启动设置"))
+        })
+        .map_err(|error| error.to_string())
+    })
+}
+
+fn run_at_inner(
+    paths: DataPaths,
+    autostart: bool,
+    probe: bool,
+) -> std::result::Result<bool, String> {
+    let _runtime = prepare_runtime(&paths)?;
     let _instance = match InstanceGuard::acquire(paths.root()) {
         Ok(instance) => instance,
         Err(error) if !probe && InstanceGuard::is_occupied(&error) => {
@@ -6543,6 +6576,8 @@ fn run_at_inner(
     let mut diagnostics = startup_diagnostics::RuntimeDiagnostics::new(&paths, autostart, probe);
     let host = if probe {
         HiddenHost::for_isolated_probe()
+    } else if autostart {
+        HiddenHost::for_autostart(paths.root())
     } else {
         HiddenHost::for_instance(paths.root(), true)
     }

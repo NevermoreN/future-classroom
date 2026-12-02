@@ -343,7 +343,7 @@ fn enable_disable_and_old_path_repair_are_explicit_and_release_backend_mutex() {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     *f.system.observed.lock().unwrap() = AutostartObservation::Command(
         "\"C:\\Old version\\FutureClassroom.exe\" --autostart".into(),
     );
@@ -361,6 +361,9 @@ fn enable_disable_and_old_path_repair_are_explicit_and_release_backend_mutex() {
     let disabled = f.change(false, Mode::Normal).unwrap();
     assert_eq!(disabled.observed, AutostartObservation::Absent);
     assert_eq!(f.system.writes.load(Ordering::Acquire), 2);
+    f.backend.lock().unwrap().close().unwrap();
+    f.reopen();
+    assert!(!f.status().enabled_at_logon());
 }
 #[test]
 fn failures_before_and_after_effect_preserve_separate_intent_and_observation() {
@@ -655,6 +658,12 @@ fn startup_before_initialization_only_reads_the_fixed_system_item() {
         .unwrap(),
     ));
     let before = backend.lock().unwrap().global_revision().unwrap();
+    assert!(backend
+        .lock()
+        .unwrap()
+        .autostart_reconciliation_status()
+        .unwrap()
+        .enabled_at_logon());
     let system = System {
         target: TARGET.into(),
         backend: backend.clone(),

@@ -387,6 +387,10 @@ fn run() -> Result<(), String> {
                 Ok(())
             }
         }
+        #[cfg(windows)]
+        [flag] if flag == "--initialize-installed-logon" => {
+            application::initialize_installed_logon()
+        }
         [flag] if flag == "--autostart" => {
             #[cfg(windows)]
             {

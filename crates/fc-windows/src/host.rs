@@ -1,6 +1,6 @@
 //! One UI-thread hidden top-level host, tray, coalesced system hints and shutdown.
 //! No writer/network joins, secret material, or privileged settings live here.
-use crate::host_retry::{HostRetry, RetryDecision};
+use crate::host_retry::{HostRetry, RetryDecision, LOGON_TIMEOUT, SHELL_TIMEOUT};
 use std::{
     cell::{Cell, RefCell},
     marker::PhantomData,
@@ -12,7 +12,7 @@ use std::{
         atomic::{AtomicU32, Ordering},
         Arc,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 use windows::{
     core::{w, Error, Owned, Result, HSTRING, PWSTR},
@@ -221,16 +221,23 @@ impl HiddenHost {
     /// A tray is required in normal interactive operation. Headless tests can
     /// disable it explicitly; that does not count as a real tray acceptance test.
     pub fn new(enable_tray: bool) -> Result<Self> {
-        Self::with_interval(enable_tray, 1000)
+        Self::with_interval(enable_tray, 1000, SHELL_TIMEOUT)
     }
     /// Publish only while the caller holds this root's original InstanceGuard.
     /// The hidden window publishes this root only in the current desktop. Its
     /// lifetime belongs to Windows; no disk record needs creation or cleanup.
     pub fn for_instance(root: &Path, enable_tray: bool) -> Result<Self> {
+        Self::instance_with_timeout(root, enable_tray, SHELL_TIMEOUT)
+    }
+    /// At login, Windows can take several minutes to provide the session and tray.
+    pub fn for_autostart(root: &Path) -> Result<Self> {
+        Self::instance_with_timeout(root, true, LOGON_TIMEOUT)
+    }
+    fn instance_with_timeout(root: &Path, enable_tray: bool, timeout: Duration) -> Result<Self> {
         if !root.is_absolute() {
             return Err(Error::from_hresult(E_INVALIDARG));
         }
-        let host = Self::new(enable_tray)?;
+        let host = Self::with_interval(enable_tray, 1000, timeout)?;
         let title = HSTRING::from(root.join("runtime/instance.lock").as_os_str());
         unsafe {
             SetWindowTextW(host.hwnd, &title).map_err(|e| host_error("设置实例窗口标识", e))?;
@@ -301,9 +308,9 @@ impl HiddenHost {
     /// Pace the explicitly isolated application diagnostic without waiting a
     /// production second for each synthetic UI step or worker completion.
     pub fn for_isolated_probe() -> Result<Self> {
-        Self::with_interval(false, 16)
+        Self::with_interval(false, 16, SHELL_TIMEOUT)
     }
-    fn with_interval(enable_tray: bool, interval_millis: u32) -> Result<Self> {
+    fn with_interval(enable_tray: bool, interval_millis: u32, timeout: Duration) -> Result<Self> {
         // SAFETY: module pseudohandle retained only for same-process class lifetime.
         let instance = HINSTANCE(
             unsafe { GetModuleHandleW(None) }
@@ -335,7 +342,7 @@ impl HiddenHost {
             tray: Cell::new(false),
             session_registered: Cell::new(false),
             session_ready_event: Cell::new(HANDLE::default()),
-            retry: RefCell::new(Some(HostRetry::new(Instant::now()))),
+            retry: RefCell::new(Some(HostRetry::new(Instant::now(), timeout))),
             retry_error: RefCell::new(None),
             class: atom,
             instance,
@@ -461,7 +468,7 @@ impl HiddenHost {
             // Repeated broadcasts during the same outage must not extend it.
             self.retry
                 .borrow_mut()
-                .get_or_insert_with(|| HostRetry::new(Instant::now()));
+                .get_or_insert_with(|| HostRetry::new(Instant::now(), SHELL_TIMEOUT));
         }
     }
 
@@ -471,10 +478,14 @@ impl HiddenHost {
             self.retry_error.borrow_mut().take();
             return Ok(());
         }
-        let (decision, attempts) = {
+        let (decision, attempts, timeout_secs) = {
             let mut retry = self.retry.borrow_mut();
-            let retry = retry.get_or_insert_with(|| HostRetry::new(Instant::now()));
-            (retry.decide(Instant::now()), retry.attempts)
+            let retry = retry.get_or_insert_with(|| HostRetry::new(Instant::now(), SHELL_TIMEOUT));
+            (
+                retry.decide(Instant::now()),
+                retry.attempts,
+                retry.timeout.as_secs(),
+            )
         };
         match decision {
             RetryDecision::Wait => return Ok(()),
@@ -484,7 +495,7 @@ impl HiddenHost {
                 return Err(Error::new(
                     code,
                     format!(
-                        "等待 Windows 会话服务或任务栏就绪已超时（60秒，尝试{attempts}次）；{}",
+                        "等待 Windows 会话服务或任务栏就绪已超时（{timeout_secs}秒，尝试{attempts}次）；{}",
                         last.as_ref().map(ToString::to_string).unwrap_or_default()
                     ),
                 ));
@@ -1016,7 +1027,7 @@ mod tests {
         // Only the retry scheduling is synthetic; no real Shell registration
         // fails and no system service or taskbar is changed by this test.
         host.tray_requested = true;
-        let mut retry = HostRetry::new(Instant::now());
+        let mut retry = HostRetry::new(Instant::now(), LOGON_TIMEOUT);
         retry.decide(Instant::now());
         *host.retry.borrow_mut() = Some(retry);
         host.state.hint(HostHints::OPEN_STATUS);
@@ -1058,7 +1069,8 @@ mod tests {
             } else if !recovering {
                 host.taskbar_recreated();
                 *host.retry.borrow_mut() = Some(HostRetry::new(
-                    Instant::now() - std::time::Duration::from_secs(61),
+                    Instant::now() - SHELL_TIMEOUT,
+                    SHELL_TIMEOUT,
                 ));
                 recovering = true;
             }

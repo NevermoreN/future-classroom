@@ -97,7 +97,7 @@ impl Editor {
     pub fn view(&self, status: &str, busy: bool) -> View {
         let enabled = !busy;
         let mut description = format!("期望状态：{}\n实际状态：{}\n最近结果：{}\n当前 Windows 用户登录时启动。移动 ZIP 程序目录后，请在新位置重新核对并明确修复。",
-            if self.loaded.state.as_ref().is_some_and(|s| s.desired) { "开启" } else { "关闭" },
+            if self.loaded.state.as_ref().is_some_and(AutostartState::enabled_at_logon) { "开启" } else { "关闭" },
             observation(&self.loaded.observed, &self.loaded.target_command),
             self.loaded.state.as_ref().and_then(AutostartState::current).map_or("尚无操作记录", |o| phase(o.phase)));
         if self

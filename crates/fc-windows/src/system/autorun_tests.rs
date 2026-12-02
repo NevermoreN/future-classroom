@@ -55,6 +55,43 @@ fn quoted_absolute_command_and_isolated_registry_roundtrip() {
     assert!(!run.read_back().unwrap().present);
 }
 #[test]
+fn installed_logon_default_preserves_explicit_choice_and_external_changes() {
+    let scratch = Scratch::new();
+    let key = &scratch.0 .0.key;
+    let mut run = scratch.run();
+    // A foreign preimage must survive and must leave the install retryable.
+    scratch.raw(REG_SZ, &encoded("foreign"));
+    assert!(run.apply_default_at(key, || Ok(true)).is_err());
+    assert_eq!(
+        run.read_back().unwrap().actual_command.as_deref(),
+        Some("foreign")
+    );
+    run.apply(&run.observe(), false, &|| true);
+    run.apply_default_at(key, || Ok(true)).unwrap();
+    assert!(run.read_back().unwrap().matches_expected);
+    // Windows or an administrator subsequently removed the item.
+    run.apply(&run.observe(), false, &|| true);
+    run.apply_default_at(key, || panic!("already initialized"))
+        .unwrap();
+    assert_eq!(run.observe(), AutostartObservation::Absent);
+
+    let preserved = Scratch::new();
+    let mut stopped = preserved.run();
+    stopped
+        .apply_default_at(&preserved.0 .0.key, || Ok(false))
+        .unwrap();
+    assert_eq!(stopped.observe(), AutostartObservation::Absent);
+
+    let interrupted = Scratch::new();
+    let mut retry = interrupted.run();
+    // Model loss of the process after Run was written, before recording completion.
+    retry.apply(&AutostartObservation::Absent, true, &|| true);
+    retry
+        .apply_default_at(&interrupted.0 .0.key, || Ok(true))
+        .unwrap();
+    assert!(retry.read_back().unwrap().matches_expected);
+}
+#[test]
 fn generated_scope_can_open_new_worker_without_moving_a_registry_handle() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<RunScope>();

@@ -9,6 +9,7 @@ pub use update_firewall::{
     prepare_teacher_firewall, prepare_update_firewall, UpdateFirewallStatus,
 };
 mod update_version;
+pub(crate) use autorun::INSTALLER_ENTRY;
 pub use autorun::{AutostartReadback, RunAtLogin, RunScope};
 pub use clock::CurrentClock;
 pub use crypto::{CurrentUserDpapi, SecretBytes};

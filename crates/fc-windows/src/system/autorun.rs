@@ -17,6 +17,8 @@ use windows::{
 };
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub(crate) const INSTALLER_ENTRY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\FutureClassroom-99378807";
 // Includes the terminating UTF-16 NUL. Never allocate from a registry-reported size.
 const MAX_COMMAND_UNITS: usize = 260;
 static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
@@ -168,6 +170,82 @@ pub struct RunAtLogin {
     _thread: PhantomData<Rc<()>>,
 }
 impl RunAtLogin {
+    /// The installation default belongs to the same per-user uninstall entry as the
+    /// installed product. Ordinary launches never call this operation.
+    pub fn initialize_installed_default(
+        enabled: impl FnOnce() -> std::io::Result<bool>,
+    ) -> std::io::Result<()> {
+        let installed = super::DataPaths::installed_bootstrap_for_current_user()?;
+        if installed.canonicalize()? != std::env::current_exe()?.canonicalize()? {
+            return Err(Error::from_hresult(E_ACCESSDENIED).into());
+        }
+        RunScope::build(RUN_KEY.into(), installed, false)?
+            .open()?
+            .apply_default_at(INSTALLER_ENTRY, enabled)
+    }
+
+    /// Read the preference only for a new installation or when an interrupted
+    /// attempt needs settling. Preserve Windows Startup Apps and foreign Run values.
+    fn apply_default_at(
+        &mut self,
+        entry: &str,
+        enabled: impl FnOnce() -> std::io::Result<bool>,
+    ) -> std::io::Result<()> {
+        let mut key = HKEY::default();
+        // SAFETY: only open the installer's existing entry (or the owned test leaf).
+        unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(entry),
+                None,
+                KEY_QUERY_VALUE | KEY_SET_VALUE,
+                &mut key,
+            )
+            .ok()?;
+        }
+        let key = Key(key);
+        let receipt = w!("LogonDefaultAppliedV1");
+        let mut kind = REG_VALUE_TYPE::default();
+        let mut raw = [0u8; 4];
+        let mut length = raw.len() as u32;
+        let status = unsafe {
+            RegQueryValueExW(
+                key.0,
+                receipt,
+                None,
+                Some(&mut kind),
+                Some(raw.as_mut_ptr()),
+                Some(&mut length),
+            )
+        };
+        if status != ERROR_FILE_NOT_FOUND {
+            status.ok()?;
+            return if kind == REG_DWORD && length == 4 && u32::from_le_bytes(raw) == 1 {
+                Ok(())
+            } else {
+                Err(Error::from_hresult(E_UNEXPECTED).into())
+            };
+        }
+        if enabled()? {
+            match self.observe() {
+                AutostartObservation::Absent => {
+                    let outcome = self.apply(&AutostartObservation::Absent, true, &|| true);
+                    if outcome.failure.is_some() {
+                        return Err(Error::from_hresult(E_FAIL).into());
+                    }
+                }
+                AutostartObservation::Command(command) if command == self.expected_command() => {}
+                _ => return Err(Error::from_hresult(E_ACCESSDENIED).into()),
+            }
+        }
+        // A crash between the Run write and this receipt is safe: an exact command
+        // is recognized on retry. Uninstall removes the receipt with the ARP entry.
+        unsafe {
+            RegSetValueExW(key.0, receipt, None, REG_DWORD, Some(&1u32.to_le_bytes())).ok()?;
+        }
+        Ok(())
+    }
+
     pub fn current_executable() -> Result<Self> {
         RunScope::current_executable()?.open()
     }

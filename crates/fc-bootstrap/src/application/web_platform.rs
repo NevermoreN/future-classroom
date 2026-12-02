@@ -463,7 +463,7 @@ fn autostart(
         }
         let desired = match change {
             dto::AutostartChange::Set(enabled) => enabled,
-            dto::AutostartChange::Repair => current.desired,
+            dto::AutostartChange::Repair => current.enabled_at_logon(),
         };
         let issued = backend
             .lock()
@@ -487,9 +487,12 @@ fn autostart(
     };
     let state = loaded.state.ok_or(PlatformError::Invalid)?;
     let actual_state = match &loaded.observed {
-        AutostartObservation::Absent => "关闭：没有本项目启动项".into(),
+        AutostartObservation::Absent if state.enabled_at_logon() => {
+            "未登记，点“按期望状态修复注册”可重新登记".into()
+        }
+        AutostartObservation::Absent => "未登记启动项".into(),
         AutostartObservation::Command(command) if command == &loaded.target_command => {
-            "开启：指向当前程序".into()
+            "已登记，指向当前程序".into()
         }
         AutostartObservation::Command(_) => "路径发生变化，请修复".into(),
         AutostartObservation::Opaque { .. } => "现有值不属于有效启动命令，请核对".into(),
@@ -498,7 +501,7 @@ fn autostart(
     Ok(PlatformReply::Autostart(
         state.revision,
         dto::Autostart {
-            desired_enabled: state.desired,
+            desired_enabled: state.enabled_at_logon(),
             actual_state,
             last_error: loaded
                 .operation_outcome

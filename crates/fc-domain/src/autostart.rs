@@ -130,6 +130,12 @@ pub struct AutostartState {
     pub history: Vec<AutostartOperation>,
 }
 impl AutostartState {
+    /// An empty journal predates (or has never overridden) the installer default.
+    /// Existing operations retain their explicit on/off choice, including a disable.
+    pub fn enabled_at_logon(&self) -> bool {
+        self.history.is_empty() || self.desired
+    }
+
     pub fn current(&self) -> Option<&AutostartOperation> {
         self.history.last()
     }
