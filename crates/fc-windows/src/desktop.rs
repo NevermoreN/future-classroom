@@ -1055,6 +1055,7 @@ pub struct DesktopRenderer {
     hidden: bool,
     system_ink: Option<Rgb>,
     system_colors_dirty: bool,
+    layer_dirty: bool,
     last_scene: Option<SceneGeneration>,
     last_revision: Option<fc_domain::ids::Revision>,
     metrics: DesktopMetrics,
@@ -1315,6 +1316,7 @@ impl DesktopRenderer {
             hidden: true,
             system_ink: None,
             system_colors_dirty: true,
+            layer_dirty: true,
             last_scene: None,
             last_revision: None,
             metrics: DesktopMetrics::default(),
@@ -1331,10 +1333,22 @@ impl DesktopRenderer {
     pub fn invalidate_system_colors(&mut self) {
         self.system_colors_dirty = true;
     }
-    /// Re-publish only after the next fresh scene/session/health check. This
-    /// repairs Shell minimize and layer order without exposing stale windows.
+    /// Repair the Shell layer on the next guarded publication. A resident
+    /// scene keeps its pixels unless the Shell actually hid one of its windows.
     pub fn request_republish(&mut self) {
-        self.hidden = true;
+        self.layer_dirty = true;
+        if self.hidden {
+            return;
+        }
+        // A foreground/taskbar notification normally changes only the Z-order.
+        // Keep the resident pixels in place unless the Shell actually hid one
+        // of this renderer's windows. Missing windows still take the safe full
+        // restore path on the next guarded publication.
+        let expected = self.metrics.visible_windows;
+        if expected == 0 || desktop_layer_windows().map_or(true, |windows| windows.len() < expected)
+        {
+            self.hidden = true;
+        }
     }
     /// A focus change renews public input eligibility without changing pixels.
     /// Only the current cached generation can be advanced; stale queues are revoked.
@@ -1397,6 +1411,7 @@ impl DesktopRenderer {
             }
         }
         self.hidden = true;
+        self.layer_dirty = true;
         self.metrics.visible_windows = 0;
         self.metrics.input_regions = 0;
     }
@@ -1525,8 +1540,7 @@ impl DesktopRenderer {
             visible_leaf_limit: 1,
         });
         let scene_cards: Vec<_> = scene.cards.iter().chain(control_card.iter()).collect();
-        let changed = self.last_scene != Some(scene.generation)
-            || self.cards.len() != scene_cards.len()
+        let changed = self.cards.len() != scene_cards.len()
             || self.cards.iter().zip(&scene_cards).any(|(a, b)| {
                 a.source != **b
                     || a.tone != scene.text_tone
@@ -1683,6 +1697,11 @@ impl DesktopRenderer {
             self.last_revision = Some(scene.source_revision);
             self.refresh_metrics();
         }
+        // A new scene generation can revoke input without changing any pixels.
+        // Advance the publication stamp after the visual comparison so those
+        // ordinary focus/time refreshes reuse the resident surfaces.
+        self.last_scene = Some(scene.generation);
+        self.last_revision = Some(scene.source_revision);
         // Rendering is paused while policy hides a normal renderer. Diagnostic
         // rendering is explicit and stays completely offscreen on any foreground.
         let mut updated = false;
@@ -1852,7 +1871,7 @@ impl DesktopRenderer {
             }
             self.hidden = false;
         }
-        repair_desktop_layer()?;
+        self.repair_layer()?;
         self.refresh_metrics();
         Ok(if changed || updated || restoring {
             PresentOutcome::Published
@@ -1862,6 +1881,13 @@ impl DesktopRenderer {
     }
     fn surface(&self, rect: Rect) -> Result<Surface> {
         make_surface(NativeWindow::new(&self.class)?, rect)
+    }
+    fn repair_layer(&mut self) -> Result<()> {
+        if self.layer_dirty {
+            repair_desktop_layer()?;
+            self.layer_dirty = false;
+        }
+        Ok(())
     }
     fn refresh_metrics(&mut self) {
         if self.tree.is_some() {
@@ -3730,6 +3756,76 @@ mod tests {
             PresentOutcome::Hidden
         );
         assert_eq!(renderer.last_metrics().visible_windows, 0);
+    }
+    #[test]
+    fn layer_republish_does_not_force_a_visible_scene_through_hidden_state() {
+        let _serial = crate::NATIVE_TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let (_publisher, gate) = authority();
+        let now = crate::native::local_now().unwrap();
+        let scene = scene(now);
+        let mut renderer = DesktopRenderer::new().unwrap();
+        assert_eq!(
+            renderer
+                .present(&scene, now, &guard(&gate, scene.generation))
+                .unwrap(),
+            PresentOutcome::Published
+        );
+        let before = renderer.last_metrics();
+        assert!(before.visible_windows > 0);
+
+        renderer.request_republish();
+        assert_eq!(
+            renderer
+                .present(&scene, now, &guard(&gate, scene.generation))
+                .unwrap(),
+            PresentOutcome::Unchanged
+        );
+        let after = renderer.last_metrics();
+        assert_eq!(after.visible_windows, before.visible_windows);
+        assert_eq!(after.uploaded_frames, before.uploaded_frames);
+        assert_eq!(after.forced_uploads, before.forced_uploads);
+        renderer.hide();
+    }
+    #[test]
+    fn generation_only_refresh_reuses_legacy_surfaces() {
+        let _serial = crate::NATIVE_TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let (_publisher, gate) = authority();
+        let now = crate::native::local_now().unwrap();
+        let mut scene = scene(now);
+        let mut renderer = DesktopRenderer::new_hidden().unwrap();
+        assert_eq!(
+            renderer
+                .present(&scene, now, &guard(&gate, scene.generation))
+                .unwrap(),
+            PresentOutcome::Offscreen
+        );
+        let handles: Vec<_> = renderer
+            .cards
+            .iter()
+            .map(|card| card.surface.window.0)
+            .collect();
+        let drawn = renderer.last_metrics().drawn_frames;
+
+        scene.generation = SceneGeneration::new(2);
+        assert_eq!(
+            renderer
+                .present(&scene, now, &guard(&gate, scene.generation))
+                .unwrap(),
+            PresentOutcome::Offscreen
+        );
+        assert_eq!(
+            renderer
+                .cards
+                .iter()
+                .map(|card| card.surface.window.0)
+                .collect::<Vec<_>>(),
+            handles
+        );
+        assert_eq!(renderer.last_metrics().drawn_frames, drawn);
     }
     #[test]
     fn stale_gate_generation_revision_expired_date_and_alpha_zero_never_draw() {

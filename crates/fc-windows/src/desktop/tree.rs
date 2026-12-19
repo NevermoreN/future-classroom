@@ -23,6 +23,7 @@ pub(super) struct TreeRenderer {
     groups: Vec<Group>,
     backgrounds: Vec<(usize, Surface)>,
     special: Vec<usize>,
+    lesson_control: Option<fc_presentation::scene::LessonControlContent>,
     base_bytes: u64,
     scratch_peak: u64,
 }
@@ -901,15 +902,14 @@ pub(super) fn present(
     guard: &PublicationGuard<'_>,
 ) -> Result<PresentOutcome> {
     let source = scene.paint_tree.as_ref().ok_or_else(invalid)?;
-    let changed = renderer.last_scene != Some(scene.generation)
-        || renderer.last_revision != Some(scene.source_revision)
-        || renderer.tree.as_ref().is_none_or(|t| {
-            t.tree != *source
-                || t.original_cards != scene.cards
-                || t.tone != scene.text_tone
-                || t.system_ink != renderer.system_ink
-                || t.unverified != scene.public_calendar_unverified
-        });
+    let changed = renderer.tree.as_ref().is_none_or(|t| {
+        t.tree != *source
+            || t.original_cards != scene.cards
+            || t.tone != scene.text_tone
+            || t.system_ink != renderer.system_ink
+            || t.unverified != scene.public_calendar_unverified
+            || t.lesson_control != scene.lesson_control
+    });
     if changed {
         renderer.hide();
         retain_lesson_windows(renderer);
@@ -1049,6 +1049,7 @@ pub(super) fn present(
             groups,
             backgrounds,
             special,
+            lesson_control: scene.lesson_control.clone(),
             base_bytes: total,
             scratch_peak: target_reserve,
         };
@@ -1061,6 +1062,10 @@ pub(super) fn present(
         renderer.last_scene = Some(scene.generation);
         renderer.last_revision = Some(scene.source_revision);
     }
+    // Generation and revision changes can revoke input while leaving the
+    // composed pixels untouched. Keep the existing group HWNDs in that case.
+    renderer.last_scene = Some(scene.generation);
+    renderer.last_revision = Some(scene.source_revision);
     let mut t = renderer.tree.take().ok_or_else(invalid)?;
     let result = (|| -> Result<PresentOutcome> {
         for card in renderer.cards.iter_mut().take(t.card_count) {
@@ -1266,7 +1271,7 @@ pub(super) fn present(
             }
             renderer.hidden = false;
         }
-        repair_desktop_layer()?;
+        renderer.repair_layer()?;
         Ok(if changed || updated || restoring {
             PresentOutcome::Published
         } else {
@@ -1793,6 +1798,50 @@ mod tests {
             public_calendar_unverified: false,
             lesson_control: None,
         }
+    }
+    #[test]
+    fn generation_only_refresh_reuses_tree_group_surfaces() {
+        let _serial = crate::NATIVE_TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let (_publisher, gate) = authority();
+        let mut scene = sample();
+        let mut renderer = DesktopRenderer::new_hidden().unwrap();
+        assert_eq!(
+            renderer
+                .present(&scene, now(), &guard(&gate, scene.generation))
+                .unwrap(),
+            PresentOutcome::Offscreen
+        );
+        let handles: Vec<_> = renderer
+            .tree
+            .as_ref()
+            .unwrap()
+            .groups
+            .iter()
+            .map(|group| group.input.surface.window.0)
+            .collect();
+        let drawn = renderer.last_metrics().drawn_frames;
+
+        scene.generation = SceneGeneration::new(2);
+        assert_eq!(
+            renderer
+                .present(&scene, now(), &guard(&gate, scene.generation))
+                .unwrap(),
+            PresentOutcome::Offscreen
+        );
+        assert_eq!(
+            renderer
+                .tree
+                .as_ref()
+                .unwrap()
+                .groups
+                .iter()
+                .map(|group| group.input.surface.window.0)
+                .collect::<Vec<_>>(),
+            handles
+        );
+        assert_eq!(renderer.last_metrics().drawn_frames, drawn);
     }
     #[test]
     fn lesson_transition_keeps_only_fixed_public_windows_and_revokes_old_input() {
