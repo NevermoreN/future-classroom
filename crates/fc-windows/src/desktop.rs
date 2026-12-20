@@ -1558,14 +1558,21 @@ impl DesktopRenderer {
             page: Default::default(),
             visible_leaf_limit: 1,
         });
-        let scene_cards: Vec<_> = scene.cards.iter().chain(control_card.iter()).collect();
-        let changed = self.cards.len() != scene_cards.len()
-            || self.cards.iter().zip(&scene_cards).any(|(a, b)| {
-                a.source != **b
-                    || a.tone != scene.text_tone
-                    || a.system_ink != self.system_ink
-                    || a.calendar_unverified != scene.public_calendar_unverified
-            });
+        // Keep this comparison allocation-free. `present` runs on every desktop
+        // tick, while the collected scene list is only needed when rebuilding
+        // native cards below.
+        let scene_card_count = scene.cards.len() + usize::from(control_card.is_some());
+        let changed = self.cards.len() != scene_card_count
+            || self
+                .cards
+                .iter()
+                .zip(scene.cards.iter().chain(control_card.iter()))
+                .any(|(a, b)| {
+                    a.source != *b
+                        || a.tone != scene.text_tone
+                        || a.system_ink != self.system_ink
+                        || a.calendar_unverified != scene.public_calendar_unverified
+                });
         if changed {
             // Never expose a partially prepared scene. Drop old surfaces first so
             // old+new DIB allocations cannot briefly exceed the aggregate budget.
@@ -1588,7 +1595,7 @@ impl DesktopRenderer {
             let mut target_reserve = 0;
             // Allocate the fixed surfaces first, including a following lesson
             // control. Insert by source index so later ticks see the same order.
-            let order = scene_cards.iter().copied().enumerate();
+            let order = scene.cards.iter().chain(control_card.iter()).enumerate();
             for (index, card) in order
                 .clone()
                 .filter(|(_, c)| !matches!(c.content, CardContent::Recess { .. }))
