@@ -14,8 +14,10 @@ export default function PwaInstallPrompt() {
   const [details, setDetails] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const live = useRef(true)
   const guidance = installGuidance({ userAgent: navigator.userAgent, platform: navigator.platform, touchPoints: navigator.maxTouchPoints, standalone: installed })
   useEffect(() => {
+    live.current = true
     const media = window.matchMedia('(display-mode: standalone)')
     function beforeInstall(event: Event) { event.preventDefault(); pending.current = event as InstallEvent; setDeferred(event as InstallEvent) }
     function didInstall() { setInstalled(true); pending.current = null; setDeferred(null) }
@@ -26,6 +28,7 @@ export default function PwaInstallPrompt() {
     window.addEventListener(installHelpEvent, showHelp)
     const removeMediaListener = listenForDisplayMode(media, changed)
     return () => {
+      live.current = false
       window.removeEventListener('beforeinstallprompt', beforeInstall)
       window.removeEventListener('appinstalled', didInstall)
       window.removeEventListener(installHelpEvent, showHelp)
@@ -38,9 +41,9 @@ export default function PwaInstallPrompt() {
     if (!event) { setDetails(true); return }
     // Consume the single-use event before opening the prompt, in the original click gesture.
     pending.current = null; setDeferred(null); setBusy(true); setNotice('')
-    try { await event.prompt(); const choice = await event.userChoice; if (choice.outcome === 'accepted') setHidden(true); else { setDetails(true); setNotice('已取消安装，可以继续使用网页；不会再次自动弹出安装窗口。') } }
-    catch { setDetails(true); setNotice('浏览器暂时未能打开安装窗口，请按下面的方法添加，或继续使用网页。') }
-    finally { setBusy(false) }
+    try { await event.prompt(); const choice = await event.userChoice; if (!live.current) return; if (choice.outcome === 'accepted') setHidden(true); else { setDetails(true); setNotice('已取消安装，可以继续使用网页；不会再次自动弹出安装窗口。') } }
+    catch { if (live.current) { setDetails(true); setNotice('浏览器暂时未能打开安装窗口，请按下面的方法添加，或继续使用网页。') } }
+    finally { if (live.current) setBusy(false) }
   }
   if (installed) return null
   if ((hidden || !guidance.mobile) && !details) return <div className="pwa-help"><button type="button" disabled={busy} onClick={() => { void install() }}>添加到桌面 / 安装帮助</button></div>
