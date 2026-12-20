@@ -41,6 +41,10 @@ describe('bounded same-origin HTTP', () => {
     const exact = '"' + 'a'.repeat(MAX_JSON_BYTES - 2) + '"'
     expect(await readJson(new Response(exact, { headers: { 'content-type': 'application/json' } }), signal())).toHaveLength(MAX_JSON_BYTES - 2)
   })
+  it('keeps the protocol fault when response cleanup itself rejects', async () => {
+    const body = new ReadableStream<Uint8Array>({ cancel() { return Promise.reject(new Error('cleanup failed')) } })
+    await expect(readJson(new Response(body, { headers: { 'content-type': 'application/json', 'content-length': String(MAX_JSON_BYTES + 1) } }), signal())).rejects.toThrow(ProtocolFault)
+  })
   it('rejects bad content types, UTF8, duplicate keys and dishonest lengths', async () => {
     for (const response of [new Response('{}'), new Response(new Uint8Array([255]), { headers: { 'content-type': 'application/json' } }), new Response('{"a":1,"a":2}', { headers: { 'content-type': 'application/json' } }), new Response('{}', { headers: { 'content-type': 'application/json', 'content-length': '1' } })]) await expect(readJson(response, signal())).rejects.toThrow(ProtocolFault)
   })

@@ -105,7 +105,7 @@ export class MaterialHttpApi extends HttpApi implements MaterialApi {
   async download(scope: m.MaterialScope, record: m.MaterialRecord, signal: AbortSignal): Promise<Blob> {
     record = m.record(record)
     return this.binary('materials/download/' + decimal(scope.ownerTeacherId) + '/' + decimal(scope.subjectId) + '/' + decimal(record.materialId) + '/' + decimal(record.resourceVersionId), signal, async (response, operation) => {
-      if (response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream' || response.headers.get('content-length') !== String(record.bytes) || response.headers.get('x-fc-sha256') !== record.sha256 || !response.headers.get('content-disposition')?.startsWith('attachment;') || !response.body) { await response.body?.cancel(); throw new ProtocolFault() }
+      if (response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream' || response.headers.get('content-length') !== String(record.bytes) || response.headers.get('x-fc-sha256') !== record.sha256 || !response.headers.get('content-disposition')?.startsWith('attachment;') || !response.body) { await response.body?.cancel().catch(() => undefined); throw new ProtocolFault() }
       const reader = response.body.getReader(), chunks: BlobPart[] = []; let total = 0
       const cancel = () => { void reader.cancel().catch(() => undefined) }; operation.addEventListener('abort', cancel, { once: true })
       try {

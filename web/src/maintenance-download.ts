@@ -12,8 +12,8 @@ export async function downloadMaintenance(request: { url: string; headers: Recor
     const output = await handle.createWritable(), writer = output.getWriter()
     try {
       const response = await fetch(request.url, { headers: request.headers, credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin', signal })
-      if (response.status === 401 || response.status === 403) { await response.body?.cancel(); throw new ApiError(response.status, response.status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN') }
-      if (response.status !== 200 || !response.body || response.headers.get('Content-Length') !== String(bytes)) { await response.body?.cancel(); throw new ProtocolFault() }
+      if (response.status === 401 || response.status === 403) { await response.body?.cancel().catch(() => undefined); throw new ApiError(response.status, response.status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN') }
+      if (response.status !== 200 || !response.body || response.headers.get('Content-Length') !== String(bytes)) { await response.body?.cancel().catch(() => undefined); throw new ProtocolFault() }
       const reader = response.body.getReader(); let written = 0
       try { while (true) { const result = await reader.read(); if (result.done) break; written += result.value.byteLength; if (written > bytes) { await reader.cancel(); throw new ProtocolFault() } await writer.write(new Uint8Array(result.value)); progress(written) } } finally { reader.releaseLock() }
       if (written !== bytes) throw new ProtocolFault()

@@ -25,7 +25,7 @@ export async function readJson(response: Response, signal: AbortSignal, maxBytes
   if (type !== 'application/json' && type !== 'application/json;charset=utf-8') throw new ProtocolFault()
   const length = response.headers.get('content-length')
   if (length !== null && (!/^(0|[1-9][0-9]*)$/.test(length) || BigInt(length) > BigInt(maxBytes))) {
-    await response.body?.cancel(); throw new ProtocolFault()
+    await response.body?.cancel().catch(() => undefined); throw new ProtocolFault()
   }
   if (!response.body) throw new ProtocolFault()
   const reader = response.body.getReader(), chunks: Uint8Array[] = []

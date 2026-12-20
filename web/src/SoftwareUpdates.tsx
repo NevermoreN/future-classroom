@@ -27,7 +27,7 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
     const headers = new Headers({ Accept: 'application/json', ...pageHeaders() })
     if (input !== undefined || binary) { headers.set('X-FC-CSRF', session.csrf); headers.set('Content-Type', binary ? 'application/octet-stream' : 'application/json') }
     const response = await fetch(new URL(path, base()), { method: input === undefined && !binary ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal, headers, ...(binary ? { body: binary } : input === undefined ? {} : { body: JSON.stringify(input) }) })
-    if (response.status === 401 || response.status === 403) { await response.body?.cancel(); onRevoked(); throw new ApiError(response.status, response.status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN') }
+    if (response.status === 401 || response.status === 403) { await response.body?.cancel().catch(() => undefined); onRevoked(); throw new ApiError(response.status, response.status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN') }
     const value = await readJson(response, signal)
     if (!response.ok) throw new ApiError(response.status, errorCode(value))
     return value
