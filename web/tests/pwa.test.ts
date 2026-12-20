@@ -42,14 +42,15 @@ function worker(base = '/fc/') {
   const handlers: Record<string, (event: any) => void> = {}
   const stored: { url: string; options: RequestInit }[] = []
   const deleted: string[] = []
+  let claimed = false
   const cache = { addAll: async (requests: { url: string; options: RequestInit }[]) => { stored.push(...requests) }, match: async (path: string) => new Response(`cached:${path}`) }
-  const self = { location: { origin: 'https://192.168.1.2:8443' }, addEventListener: (event: string, handler: (event: any) => void) => { handlers[event] = handler } }
+  const self = { location: { origin: 'https://192.168.1.2:8443' }, clients: { claim: async () => { claimed = true } }, addEventListener: (event: string, handler: (event: any) => void) => { handlers[event] = handler } }
   runInNewContext(serviceWorkerSource(base, ['assets/app-abc.js', 'index.html', 'offline.html', 'manifest.webmanifest'], 'v1'), {
     self, URL, Request: class { constructor(public url: string, public options: RequestInit) {} },
     caches: { open: async () => cache, keys: async () => [`fc-static:${base}:old`, 'some-other-app', 'fc-static:/other/:old'], delete: async (name: string) => { deleted.push(name) } },
     fetch: async () => { throw new Error('network offline') },
   })
-  return { handlers, stored, deleted, origin: self.location.origin }
+  return { handlers, stored, deleted, origin: self.location.origin, claimed: () => claimed }
 }
 
 describe('PWA cache boundary', () => {
@@ -71,6 +72,7 @@ describe('PWA cache boundary', () => {
     let activation: Promise<void> | undefined
     owner.handlers.activate!({ waitUntil: (promise: Promise<void>) => { activation = promise } }); await activation
     expect(owner.deleted).toEqual(['fc-static:/pwa/:old'])
+    expect(owner.claimed()).toBe(true)
   })
   it('preloads the public classroom chunk and caches other bundles only after use', async () => {
     const handlers: Record<string, (event: any) => void> = {}

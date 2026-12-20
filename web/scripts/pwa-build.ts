@@ -19,6 +19,7 @@ self.addEventListener('install', event => event.waitUntil((async () => {
 // Let the browser activate an update after all old pages close: never reload a recording or draft.
 self.addEventListener('activate', event => event.waitUntil((async () => {
   for (const key of await caches.keys()) if (key.startsWith(PREFIX) && key !== CACHE) await caches.delete(key);
+  await self.clients?.claim?.();
 })()));
 self.addEventListener('fetch', event => {
   const request = event.request, url = new URL(request.url);
