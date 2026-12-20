@@ -150,9 +150,20 @@ impl App {
                         }
                     }
                 }
-                Ok(Outcome::SoftwareUpdate(
-                    Completed::Tick(UpdateTick::Idle) | Completed::Aborted,
-                )) => {}
+                Ok(Outcome::SoftwareUpdate(Completed::Tick(UpdateTick::Idle))) => {
+                    let active = self.updates.control.as_ref().is_some_and(|control| {
+                        control.has_network_work() || control.check_requested()
+                    });
+                    self.updates.next = Some(
+                        Instant::now()
+                            + if active {
+                                Duration::from_secs(1)
+                            } else {
+                                Duration::from_secs(10)
+                            },
+                    );
+                }
+                Ok(Outcome::SoftwareUpdate(Completed::Aborted)) => {}
                 Ok(Outcome::SoftwareUpdate(Completed::Retired)) => self.updates.retired = true,
                 Ok(Outcome::SoftwareUpdate(Completed::Bound)) => self.updates.bound = true,
                 Ok(Outcome::SoftwareUpdate(Completed::Error(message))) => {
@@ -210,16 +221,22 @@ impl App {
             };
             Job::Retire { control }
         } else {
+            let check_requested = self
+                .updates
+                .control
+                .as_ref()
+                .is_some_and(UpdateControl::check_requested);
             if self.backup.irreversible()
                 || self
                     .control
                     .as_ref()
                     .is_some_and(SessionControl::is_recovering)
-                || if self
-                    .updates
-                    .control
-                    .as_ref()
-                    .is_some_and(UpdateControl::has_network_work)
+                || if !check_requested
+                    && self
+                        .updates
+                        .control
+                        .as_ref()
+                        .is_some_and(UpdateControl::has_network_work)
                 {
                     self.updates
                         .next_io

@@ -64,6 +64,9 @@ impl UpdateControl {
         state.check = true;
         Ok(())
     }
+    pub fn check_requested(&self) -> bool {
+        self.inner.lock().is_ok_and(|state| state.check)
+    }
     #[cfg(not(windows))]
     pub fn prepare_group_create(&self) -> Result<GroupEnrollment, String> {
         Err("仅Windows产品支持更新配置。".into())
