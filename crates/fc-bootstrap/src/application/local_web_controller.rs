@@ -709,3 +709,27 @@ fn runtime_reason(error: RuntimeError) -> &'static str {
         _ => "local-web-listener-unavailable",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_address_tracking_only_rewrites_default_lan_policy() {
+        let certificate = HttpsCertificateRef::parse(&"ab".repeat(20)).unwrap();
+        let base = HttpsConfiguration::new(
+            HttpsHost::parse("192.168.10.212").unwrap(),
+            8443,
+            certificate,
+        )
+        .unwrap();
+        assert!(uses_default_lan_sources(&base));
+        let default = base.clone().with_source_networks(
+            HttpsSourceNetworks::parse("10.0.0.0/8 172.16.0.0/12 192.168.0.0/16").unwrap(),
+        );
+        assert!(uses_default_lan_sources(&default));
+        let custom =
+            base.with_source_networks(HttpsSourceNetworks::parse("192.168.10.0/24").unwrap());
+        assert!(!uses_default_lan_sources(&custom));
+    }
+}
