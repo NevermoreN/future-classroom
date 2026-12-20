@@ -20,7 +20,7 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
   const [info, setInfo] = useState<Status | null>(null), [draft, setDraft] = useState<Policy | null>(null)
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [uncertain, setUncertain] = useState(false)
   const [group, setGroup] = useState(''), [exported, setExported] = useState(''), [file, setFile] = useState<File | null>(null), [progress, setProgress] = useState(0)
-  const active = useRef<AbortController | null>(null), uploadToken = useRef<string | null>(null)
+  const active = useRef<AbortController | null>(null), uploadToken = useRef<string | null>(null), groupRead = useRef(0)
   const base = () => trustedApiBase(import.meta.env.BASE_URL, window.location.href)
   async function request(path: string, signal: AbortSignal, input?: unknown, binary?: Blob): Promise<unknown> {
     if (base().protocol !== 'https:') throw new ProtocolFault()
@@ -73,9 +73,10 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
     const timer = setTimeout(() => controller.abort(), 600000)
     try { await action(controller.signal); await load(controller.signal, true) }
     catch (error) {
+      if (controller.signal.aborted || active.current !== controller) return
       if (error instanceof ApiError && [400, 409, 429].includes(error.status)) setNotice(error.status === 409 ? '设置已变化或原命令已有结果，请重新读取后再操作。' : '请求未被接受，请检查输入或稍后重试。')
       else if (!(error instanceof ApiError && [401, 403].includes(error.status))) { setUncertain(true); setNotice('尚未确认这次操作的结果，已停止重复提交。请先重新读取状态核对。') }
-    } finally { clearTimeout(timer); active.current = null; setBusy(false) }
+    } finally { clearTimeout(timer); if (active.current === controller) { active.current = null; setBusy(false) } }
   }
   async function command(signal: AbortSignal) {
     const identity = issued(await request('commands', signal, { schemaVersion: 2, family: 'updates' }), 'updates')
@@ -85,11 +86,11 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
   function reloadStatus() {
     if (busy || uncertain || active.current) return
     const controller = new AbortController()
-    active.current = controller
+    active.current = controller; setBusy(true)
     void load(controller.signal, true, () => active.current === controller)
       .then(() => { if (active.current === controller) { setUncertain(false); setNotice('已重新读取当前状态，请核对后继续。') } })
       .catch(() => { if (active.current === controller) setNotice('尚未恢复连接，安装更新时请稍候。') })
-      .finally(() => { if (active.current === controller) active.current = null })
+      .finally(() => { if (active.current === controller) { active.current = null; setBusy(false) } })
   }
   function downloadGroup() {
     if (!exported) return
@@ -135,7 +136,7 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
     <details><summary>高级设置：使用独立学校更新群组（可选）</summary><Card><CardHeader><CardTitle>独立学校更新群组</CardTitle></CardHeader><CardContent><p>默认直接与局域网内其他电脑分发官方更新，不需要此项操作。仅在需要隔离分发范围时，创建或加入同一独立群组；已有群组继续保留。</p>
       <div className="update-actions"><Button disabled={disabled} onClick={() => { if (window.confirm('创建新的学校更新群组？其他教室需要导入这个群组文件。')) void perform(async signal => { await request('updates/group/create', signal, await command(signal)); setNotice('学校更新群组已创建，可导出群组文件给其他教室。') }) }}>创建学校群组</Button><Button variant="outline" disabled={disabled || !info?.groupId} onClick={() => { void perform(async signal => { const reply = await request('updates/group/export', signal) as { schemaVersion?: number; group?: unknown }; if (reply.schemaVersion !== 1 || typeof reply.group !== 'string' || reply.group.length > 160) throw new ProtocolFault(); setExported(reply.group); setNotice('群组文件已准备好，点击保存群组文件。') }) }}>准备导出群组</Button></div>
       {exported && <div className="update-actions"><Button onClick={downloadGroup}>保存群组文件</Button><Button variant="ghost" onClick={() => setExported('')}>清除本页群组密钥</Button></div>}
-      <label>选择学校群组文件<Input type="file" accept=".txt,text/plain" disabled={disabled} onChange={event => { const selected = event.target.files?.[0]; if (selected && selected.size <= 4096) void selected.text().then(text => setGroup(text.trim())); else setNotice('请选择有效的学校群组文件。') }} /></label>
+      <label>选择学校群组文件<Input type="file" accept=".txt,text/plain" disabled={disabled} onChange={event => { const selected = event.target.files?.[0], read = ++groupRead.current; if (selected && selected.size <= 4096) void selected.text().then(text => { if (groupRead.current === read) setGroup(text.trim()) }).catch(() => { if (groupRead.current === read) setNotice('群组文件读取失败，请重新选择。') }); else setNotice('请选择有效的学校群组文件。') }} /></label>
       <label>或粘贴学校群组内容<textarea rows={3} maxLength={160} value={group} disabled={disabled} onChange={event => setGroup(event.target.value.trim())} autoComplete="off" spellCheck={false} /></label>
       <Button disabled={disabled || !group.startsWith('fc-update-group-v1:')} onClick={() => { void perform(async signal => { await request('updates/group/join', signal, { ...await command(signal), group }); setGroup(''); setNotice('已加入学校更新群组。') }) }}>加入这个学校群组</Button><p>群组文件含有本校共享密钥，只交给本校管理员。</p>
     </CardContent></Card></details>
