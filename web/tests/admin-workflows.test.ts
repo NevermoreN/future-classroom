@@ -26,6 +26,12 @@ describe('administrator workflows', () => {
     const request = fetcher.mock.calls[0]![1]!
     expect(request.credentials).toBe('omit'); expect(new Headers(request.headers).has('X-FC-Page')).toBe(false); expect(boot.capability).toBeUndefined()
   })
+  it('does not reuse a completed repair exchange for a later boot entry', async () => {
+    const credentials = { session: 'b'.repeat(64), csrf: 'c'.repeat(64) }, fetcher = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(json(credentials))), api = new RepairHttpApi(base, fetcher)
+    await beginRepairSession(api, { capability: '1a'.repeat(32) })
+    await beginRepairSession(api, { capability: '2b'.repeat(32) })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
   it('groups outlet content once and does not offer fixed widgets inside it', () => {
     expect(allowedLayoutAdditions(layout, '1', 'public')).not.toContain('subject_text'); expect(allowedLayoutAdditions(layout, '2', 'public')).not.toContain('clock')
     const added = appendLayoutNode(layout, '2', 'subject_text', 'public'), wrapper = added.value.nodes.find(n => n.kind === 'container')!
