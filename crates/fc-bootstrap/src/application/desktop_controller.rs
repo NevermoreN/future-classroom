@@ -1115,18 +1115,25 @@ impl Controller {
         // an identical decode job runs again. The cache key includes the
         // pinned media version, digest, and target dimensions, so a changed
         // image or geometry still follows the guarded worker path below.
-        let cached = requests.iter().all(|request| {
-            self.raster
-                .get(
-                    &request.reference,
-                    request.max_pixel_width,
-                    request.max_pixel_height,
-                )
-                .ok()
-                .flatten()
-                .is_some()
-        });
-        if cached {
+        let mut cached_frames = Vec::with_capacity(requests.len());
+        for request in &requests {
+            match self.raster.get(
+                &request.reference,
+                request.max_pixel_width,
+                request.max_pixel_height,
+            ) {
+                Ok(Some(frame)) => cached_frames.push(frame),
+                _ => {
+                    cached_frames.clear();
+                    break;
+                }
+            }
+        }
+        if cached_frames.len() == requests.len() {
+            // Keep the exact cache owners alive until present() has handed the
+            // frames to the native cards. Without this short retention window,
+            // a concurrent cache eviction could turn a hit into ContentPending.
+            self.ready_images = cached_frames;
             self.images_verified = Some((scene.generation, scene.source_revision));
             return Ok(true);
         }
