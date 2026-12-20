@@ -109,6 +109,39 @@ fn record_path(identity: &InstallIdentity, id: [u8; 16]) -> Result<PathBuf> {
         .update_directory()?
         .join(format!("{}.intent", hex(id))))
 }
+fn validate_ready_directory(identity: &InstallIdentity, path: &Path) -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
+
+    if !path.is_absolute() {
+        return Err(UpdateInstallError::Invalid);
+    }
+    let staging = identity
+        .update_directory()?
+        .join("distribution")
+        .join("staging");
+    let staging_info = std::fs::symlink_metadata(&staging)?;
+    if !staging_info.is_dir()
+        || staging_info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+    {
+        return Err(UpdateInstallError::Invalid);
+    }
+    let ready_info = std::fs::symlink_metadata(path)?;
+    if !ready_info.is_dir() || ready_info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        return Err(UpdateInstallError::Invalid);
+    }
+    let staging = staging.canonicalize()?;
+    let ready = path.canonicalize()?;
+    let Some(parent) = ready.parent() else {
+        return Err(UpdateInstallError::Invalid);
+    };
+    if !parent
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&staging.to_string_lossy())
+    {
+        return Err(UpdateInstallError::Invalid);
+    }
+    Ok(())
+}
 fn open_record(path: &Path, create: bool) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
@@ -169,6 +202,8 @@ pub fn prepare_handoff(request: PreparedInstall) -> Result<PreparedHandoff> {
     if std::env::current_exe()?.canonicalize()? != installed.canonicalize()? {
         return Err(UpdateInstallError::Invalid);
     }
+    let identity = InstallIdentity::for_current_user()?;
+    validate_ready_directory(&identity, &request.ready_directory)?;
     let facts = lifecycle::inspect_update_sources(&request.ready_directory)?;
     lifecycle::qualify_update_predecessor(&facts.predecessor_wire, &facts.predecessor)?;
     let _setup = digest_file(
@@ -197,7 +232,6 @@ pub fn prepare_handoff(request: PreparedInstall) -> Result<PreparedHandoff> {
         installed_exe_sha256: facts.installed_exe_sha256,
         state: HandoffState::Prepared,
     };
-    let identity = InstallIdentity::for_current_user()?;
     let path = record_path(&identity, id)?;
     // Run a private copy: the installed coordinator itself must not remain an
     // executing image while MSI replaces the product files.
@@ -252,6 +286,7 @@ pub fn run_handoff(text: &str) -> Result<()> {
     if record.request.job_id != id || record.sid != crate::system::current_user_sid()? {
         return Err(UpdateInstallError::Invalid);
     }
+    validate_ready_directory(&identity, &record.request.ready_directory)?;
     // An interrupted Installing task must be reconciled by the product, never
     // automatically replayed: installer exit/process death is not a receipt.
     if record.state != HandoffState::Prepared {
@@ -300,6 +335,7 @@ pub fn reconcile_failed_handoff(text: &str) -> Result<()> {
     {
         return Err(UpdateInstallError::ReconcileRequired);
     }
+    validate_ready_directory(&identity, &record.request.ready_directory)?;
     let setup = record.request.ready_directory.join("Setup.exe");
     let _setup = digest_file(&setup, record.request.setup_sha256, 64 * 1024 * 1024)?;
     let _msi = digest_file(
