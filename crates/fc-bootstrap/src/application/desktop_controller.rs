@@ -595,6 +595,23 @@ impl Controller {
         self.renderer.hide();
         self.probe_presented = false;
     }
+    /// Revoke the previous scene's public capability while keeping its
+    /// published pixels visible until the replacement scene is ready. The
+    /// renderer then retains its visible root layers for one atomic upload.
+    fn begin_scene_replacement(&mut self) {
+        self.clear_content_observation(ContentViewState::PendingRender);
+        self.clear_content_capability();
+        self.cancel_content_jobs();
+        self.needs_scene = true;
+        if let Some(control) = &self.control {
+            control.clear_material_scene();
+            control.clear_desktop_lesson_scene();
+        }
+        self.material_events.clear();
+        self.lesson_event = None;
+        self.renderer.revoke_input_keep_pixels();
+        self.probe_presented = false;
+    }
     fn clear_content_observation(&self, state: ContentViewState) {
         if let Some(control) = &self.control {
             control.clear_content_presentation(state);
@@ -1490,7 +1507,7 @@ impl Controller {
             // published. Once the new scene is coherent, revoke the old input
             // and swap the scene in one step. Invalid scenes still hide first
             // so stale content is never left interactive.
-            self.hide();
+            self.begin_scene_replacement();
             self.generation = generation;
             self.scene = Some(scene);
             self.work = Some(work);
