@@ -47,7 +47,7 @@ export default function RepairPanel({ boot }: { boot: RepairBoot }) {
   async function action(name: 'review' | 'confirm' | 'cancel' | 'exit') {
     if (!credential.current || locked.current || closed) return
     const controller = new AbortController(); operation.current?.abort(); operation.current = controller; locked.current = true; setBusy(true); setNotice('正在提交本次修复操作…')
-    try { const value = await api.act(credential.current, name, name === 'confirm' ? status?.sequence : undefined, controller.signal); if (live.current) { accept(value); setNotice('已读取修复流程的当前状态。'); if (name === 'exit') { forgetRepair(); setClosed(true); setNotice('修复入口已关闭，请关闭本页。需要时可从桌面或开始菜单启动未来教室。') } } }
+    try { const value = await api.act(credential.current, name, name === 'confirm' ? status?.sequence : undefined, controller.signal); if (live.current) { accept(value); setNotice('已读取修复流程的当前状态。'); if (name === 'exit') { operation.current?.abort(); credential.current = undefined; forgetRepair(); setClosed(true); setNotice('修复入口已关闭，请关闭本页。需要时可从桌面或开始菜单启动未来教室。') } } }
     catch (error) { if (live.current) failure(error, true) }
     finally { if (operation.current === controller) operation.current = null; locked.current = false; if (live.current) setBusy(false) }
   }

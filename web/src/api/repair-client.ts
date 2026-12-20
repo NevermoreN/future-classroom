@@ -8,7 +8,10 @@ export interface RepairStatus { sequence: string; phase: RepairPhase; scope: { p
 export interface RepairBoot { capability?: string; credential?: RepairCredential }
 const storageKey = 'future-classroom.repair-page.v1'
 let captured: RepairBoot | null | undefined
-export function forgetRepair(): void { try { sessionStorage.removeItem(storageKey) } catch { /* No ordinary account data is changed. */ } }
+export function forgetRepair(): void {
+  captured = undefined
+  try { sessionStorage.removeItem(storageKey) } catch { /* No ordinary account data is changed. */ }
+}
 export function repairBootstrap(): RepairBoot | undefined {
   if (captured !== undefined) return captured ?? undefined
   const match = /^#\/repair\/([0-9a-f]{64})$/.exec(window.location.hash)
