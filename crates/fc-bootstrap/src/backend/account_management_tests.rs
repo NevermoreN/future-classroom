@@ -985,12 +985,9 @@ fn accounts_management_reads_and_writes_reject_teacher_web_and_last_admin_withou
     let admin = fixture.admin();
     let admin_web = fixture.pair(admin, "admin");
     let web = fixture.actor_of(&admin_web);
-    assert_eq!(
-        fixture.backend.management_identity(web),
-        Err(identity_error(IdentityError::Permission(
-            PermissionError::LocalOnly
-        )))
-    );
+    // Global administrators may manage settings through the authenticated Web
+    // page. The native command issuer below remains local-only.
+    assert!(fixture.backend.management_identity(web).is_ok());
     assert!(fixture
         .backend
         .test_native_command(
