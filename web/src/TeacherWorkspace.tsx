@@ -1,4 +1,3 @@
-import SubjectVisualPreview from "./SubjectVisualPreview"
 import type { SubjectVisualApi } from "./api/subject-visual-protocol"
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, CircleAlert, ClipboardList, FolderOpen, GraduationCap, History, LoaderCircle, LockKeyhole, LogOut, Radio, RefreshCw, Save, Settings, ShieldCheck, Trash2 } from './components/icons'
@@ -15,6 +14,7 @@ import type { Role, Session } from './api/protocol'
 const AdminWorkspace = lazy(() => import('./AdminWorkspace'))
 const MaterialsPane = lazy(() => import('./MaterialsPane'))
 const VoicePane = lazy(() => import('./VoicePane'))
+const SubjectVisualPreview = lazy(() => import('./SubjectVisualPreview'))
 const roles: Record<Role, string> = { GLOBAL_ADMIN: '全局主管理员', TEACHER_ADMIN: '教师管理员', USER: '普通用户' }
 const empty: ContentState = { kind: 'HOMEWORK', page: null, editor: null, busy: false, pageBlocked: false, notice: '', previousOffset: null }
 const presentationLabels: Record<ContentViewState, string> = {
@@ -34,7 +34,7 @@ function Editor({ editor: e, busy, controller, api, onRevoked }: { editor: Edito
   const canSave = !busy && !e.expired && e.phase === 'ready' && draftValid(e.draft)
   return <Card className="content-editor"><CardHeader><div className="editor-heading"><div><p className="eyebrow">{e.loaded.key.kind === 'HOMEWORK' ? '老师本人当天作业' : '班级共同当天提醒'}</p><CardTitle role="heading" aria-level={2}>{e.scope.className}{e.scope.kind === 'HOMEWORK' ? ` · ${e.scope.subjectName}` : ' · 今日提醒'}</CardTitle>{e.scope.kind === 'HOMEWORK' && <CardDescription>内容所属老师：{e.scope.ownerDisplayName}</CardDescription>}</div><span className={`editor-badge ${e.expired ? 'expired' : ''}`}>{e.expired ? '旧草稿已过期' : `修订 ${e.loaded.revision}`}</span></div><p className="server-date">白板日期 {e.loaded.today}<span>有效至 {e.loaded.expiresAt.replace('T', ' ')}</span></p></CardHeader><CardContent>
     <div aria-live="polite" aria-atomic="true">{e.notice && <p className={`content-notice ${['unknown', 'conflict', 'expired', 'scope-changed'].includes(e.phase) || e.expired ? 'attention' : ''}`}><CircleAlert size={17} />{e.notice}</p>}</div>
-    {e.loaded.key.kind === 'HOMEWORK' && <SubjectVisualPreview api={api} target={e.loaded.key} source={e.latest ?? e.loaded} expired={e.expired} onRevoked={onRevoked} />}
+    {e.loaded.key.kind === 'HOMEWORK' && <Suspense fallback={<p className="loading-content" role="status">正在加载桌面显示状态…</p>}><SubjectVisualPreview api={api} target={e.loaded.key} source={e.latest ?? e.loaded} expired={e.expired} onRevoked={onRevoked} /></Suspense>}
     <label className="editor-label" htmlFor="content-text">{e.phase === 'merge' ? '你的草稿（保留，尚未提交）' : '正文（纯文本）'}<span>{bytes.toLocaleString()} / 16,384 字节</span></label>
     <textarea id="content-text" className={`content-textarea ${bytes > 16384 ? 'invalid' : ''}`} rows={10} maxLength={16384} value={e.draft} onChange={event => controller?.edit(event.target.value)} readOnly={!editable} aria-describedby="content-text-help" aria-invalid={!draftValid(e.draft)} placeholder={e.scope.kind === 'HOMEWORK' ? '填写这位老师今天布置的作业…' : '填写这个班级今天的共同提醒…'} />
     <p id="content-text-help" className="editor-help">以白板日期为准；仅支持纯文本和正常换行。保存表示持久化成功，不代表内容此刻正在白板上显示。</p>
