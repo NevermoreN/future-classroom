@@ -22,7 +22,7 @@ pub(super) struct RuntimeDiagnostics<'a> {
     started: Instant,
     run_id: String,
     events: VecDeque<(u128, &'static str, Option<u32>)>,
-    first_failure: Option<(&'static str, u32)>,
+    first_failure: Option<(&'static str, u32, &'static str)>,
 }
 
 impl<'a> RuntimeDiagnostics<'a> {
@@ -59,20 +59,25 @@ impl<'a> RuntimeDiagnostics<'a> {
         self.save(stage, code, "warning");
     }
 
-    pub(super) fn failure(&mut self, stage: &'static str, code: u32) {
-        self.first_failure.get_or_insert((stage, code));
+    pub(super) fn failure_with_kind(&mut self, stage: &'static str, code: u32, kind: &'static str) {
+        self.first_failure.get_or_insert((stage, code, kind));
         self.note(stage, Some(code));
     }
 
-    /// `detail` is for the local user prompt. Only fixed labels and codes are
-    /// written to disk, even if a caller's error contains a filename or input.
-    pub(super) fn report_failure(
+    /// `detail` is for the local user prompt. Only fixed stage, kind and code
+    /// values are written to disk, even if a caller's error contains a filename or input.
+    pub(super) fn report_failure_with_kind(
         &mut self,
         stage: &'static str,
         code: u32,
+        kind: &'static str,
         detail: &str,
     ) -> String {
-        self.failure(stage, code);
+        self.failure_with_kind(stage, code, kind);
+        self.report_failure_evidence(stage, code, detail)
+    }
+
+    fn report_failure_evidence(&self, stage: &'static str, code: u32, detail: &str) -> String {
         let evidence = match self.save(stage, code, "failure") {
             Some(name) => format!("诊断记录已保存在程序数据目录的 runtime/{name}。"),
             None => "未能写入新的运行诊断记录，请核对程序数据目录权限。".into(),
@@ -84,7 +89,7 @@ impl<'a> RuntimeDiagnostics<'a> {
     }
 
     pub(super) fn flush_failure(&self) {
-        if let Some((stage, code)) = self.first_failure {
+        if let Some((stage, code, _)) = self.first_failure {
             self.save(stage, code, "failure");
         }
     }
@@ -98,8 +103,8 @@ impl<'a> RuntimeDiagnostics<'a> {
             fc_domain::PRODUCT_DISPLAY_VERSION, self.run_id, self.mode, now.as_secs(),
             self.started.elapsed().as_millis(),
         );
-        if let Some((first, code)) = self.first_failure {
-            let _ = writeln!(report, "first_failure={first} 0x{code:08X}");
+        if let Some((first, code, kind)) = self.first_failure {
+            let _ = writeln!(report, "first_failure={first} 0x{code:08X} kind={kind}");
         }
         for (elapsed, event, code) in &self.events {
             match code {

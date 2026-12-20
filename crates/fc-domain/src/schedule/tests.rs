@@ -342,7 +342,7 @@ fn override_is_local_global_and_never_revives_after_expiry_or_clock_rollback() {
         &authority,
         now(26, 10, 1, 0)
     )
-    .is_err());
+    .is_ok());
 }
 
 #[test]

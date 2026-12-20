@@ -322,6 +322,51 @@ fn fatal(error: &Failure) -> bool {
         )
     )
 }
+
+fn failure_kind(error: &Failure) -> &'static str {
+    match error {
+        Failure::Backend(error) => match error {
+            BackendError::Storage(error) => match error {
+                fc_storage::StorageError::LoginCapacity => "backend.storage.login_capacity",
+                fc_storage::StorageError::Database => "backend.storage.database",
+                fc_storage::StorageError::AuthorityUnavailable => "backend.storage.authority",
+                fc_storage::StorageError::WorkerPanicked => "backend.storage.worker_panicked",
+                fc_storage::StorageError::PublicationFailed { .. } => {
+                    "backend.storage.publication_failed"
+                }
+                _ => "backend.storage",
+            },
+            BackendError::Identity(_) => "backend.identity",
+            BackendError::Content(_) => "backend.content",
+            BackendError::Schedule(_) => "backend.schedule",
+            BackendError::Calendar(_) => "backend.calendar",
+            BackendError::Autostart(_) => "backend.autostart",
+            BackendError::Updates(_) => "backend.updates",
+            BackendError::Lesson(_) => "backend.lesson",
+            BackendError::Display(_) => "backend.display",
+            BackendError::HttpsSettings(_) => "backend.https",
+            BackendError::SubjectVisual(_) => "backend.subject_visual",
+            BackendError::Profile(_) => "backend.profile",
+            BackendError::ProfileContent(_) => "backend.profile_content",
+            BackendError::Material(_) => "backend.material",
+            BackendError::Voice(_) => "backend.voice",
+            BackendError::Session(_) => "backend.session",
+            BackendError::InvalidCredentials => "backend.invalid_credentials",
+            BackendError::CryptoUnavailable => "backend.crypto",
+            BackendError::CorruptCredential => "backend.credential",
+            BackendError::InvalidInput => "backend.invalid_input",
+            BackendError::Overflow => "backend.overflow",
+            BackendError::Closed => "backend.closed",
+        },
+        Failure::Autostart(_) => "autostart",
+        Failure::Web(_) => "web",
+        Failure::Input(_) => "input",
+        Failure::Deployment(_) => "deployment",
+        Failure::Stopped => "stopped",
+        #[cfg(test)]
+        Failure::LostCompletedHistoryForTest => "test",
+    }
+}
 impl From<BackendError> for Failure {
     fn from(e: BackendError) -> Self {
         Self::Backend(e)
@@ -6582,18 +6627,34 @@ fn run_at_inner(
         HiddenHost::for_instance(paths.root(), true)
     }
     .map_err(|error| {
-        diagnostics.report_failure("host-create", error.code().0 as u32, &error.to_string())
+        diagnostics.report_failure_with_kind(
+            "host-create",
+            error.code().0 as u32,
+            "host-create",
+            &error.to_string(),
+        )
     })?;
     if !host.wait_until_ready().map_err(|error| {
-        diagnostics.report_failure("host-readiness", error.code().0 as u32, &error.to_string())
+        diagnostics.report_failure_with_kind(
+            "host-readiness",
+            error.code().0 as u32,
+            "host-readiness",
+            &error.to_string(),
+        )
     })? {
         return Ok(false);
     }
     diagnostics.note("host-ready", None);
     let stop = host.controller();
     let clock = Arc::new(CurrentClock::new());
-    let mut app = create_app(clock.clone(), probe)
-        .map_err(|error| diagnostics.report_failure("application-create", APP_FAILURE, &error))?;
+    let mut app = create_app(clock.clone(), probe).map_err(|error| {
+        diagnostics.report_failure_with_kind(
+            "application-create",
+            APP_FAILURE,
+            "application-create",
+            &error,
+        )
+    })?;
     app.root = paths.root().to_owned();
     if !probe {
         app.maintenance.service = Some(fc_bootstrap::maintenance_web::MaintenanceService::new(
@@ -6646,22 +6707,30 @@ fn run_at_inner(
         }
     }))
     .map_err(|error| {
-        diagnostics.report_failure(
+        diagnostics.report_failure_with_kind(
             "control-callback",
             error.code().0 as u32,
+            "control-callback",
             &error.to_string(),
         )
     })?;
-    app.render()
-        .map_err(|error| diagnostics.report_failure("startup-render", APP_FAILURE, &error))?;
+    app.render().map_err(|error| {
+        diagnostics.report_failure_with_kind(
+            "startup-render",
+            APP_FAILURE,
+            "startup-render",
+            &error,
+        )
+    })?;
     if probe && !autostart {
         app.window.show(true);
     }
     app.local_web.open_when_ready = (!autostart && !probe)
         .then_some(local_web_controller::PendingNavigation::LocalWeb { settings: true });
     app.start_local_web();
-    module_registry::start_writer(&mut app, paths.clone(), clock)
-        .map_err(|error| diagnostics.report_failure("writer-start", APP_FAILURE, &error))?;
+    module_registry::start_writer(&mut app, paths.clone(), clock).map_err(|error| {
+        diagnostics.report_failure_with_kind("writer-start", APP_FAILURE, "writer-start", &error)
+    })?;
     let started = Instant::now();
     let mut stage = 0u8;
     let mut lesson_stage = 0u8;
@@ -6712,7 +6781,7 @@ fn run_at_inner(
         }
         app.poll_updates();
         host.set_background_work_pending(app.updates_work_pending()).inspect_err(|error| {
-            diagnostics.failure("host-timer", error.code().0 as u32);
+            diagnostics.failure_with_kind("host-timer", error.code().0 as u32, "host-timer");
         })?;
         app.poll_local_web();
         let web_state = app.local_web_runtime_state();
@@ -6788,10 +6857,14 @@ fn run_at_inner(
             let _ = app.render();
         }
         for event in app.window.take_events().inspect_err(|error| {
-            diagnostics.failure("workbench-events", error.code().0 as u32);
+            diagnostics.failure_with_kind(
+                "workbench-events",
+                error.code().0 as u32,
+                "workbench-events",
+            );
         })? {
             if let Err(error) = app.event(event) {
-                diagnostics.failure("application-event", APP_FAILURE);
+                diagnostics.failure_with_kind("application-event", APP_FAILURE, "application-event");
                 callback_failure = Some(error);
                 stop.fault();
                 return Ok(());
@@ -6800,11 +6873,11 @@ fn run_at_inner(
         let poll = app.poll();
         let app_failure = app.runtime_failure.take();
         if let Some(stage) = app_failure {
-            diagnostics.failure(stage, APP_FAILURE);
+            diagnostics.failure_with_kind(stage, APP_FAILURE, stage);
         }
         if let Err(error) = poll {
             if app_failure.is_none() {
-                diagnostics.failure("application-poll", APP_FAILURE);
+                diagnostics.failure_with_kind("application-poll", APP_FAILURE, "application-poll");
             }
             callback_failure = Some(error);
             stop.fault();
@@ -6820,7 +6893,7 @@ fn run_at_inner(
                 app.pending.is_some(),
                 hints,
             ) {
-                diagnostics.failure("desktop-present", APP_FAILURE);
+                diagnostics.failure_with_kind("desktop-present", APP_FAILURE, "desktop-present");
                 probe_error = Some(error);
                 app.begin_shutdown();
             }
@@ -6834,7 +6907,11 @@ fn run_at_inner(
             }
             if let Some(stamp) = app.desktop.take_lesson_event() {
                 if let Err(error) = app.open_public_lesson(stamp) {
-                    diagnostics.failure("desktop-open-lesson", APP_FAILURE);
+                    diagnostics.failure_with_kind(
+                        "desktop-open-lesson",
+                        APP_FAILURE,
+                        "desktop-open-lesson",
+                    );
                     probe_error = Some(error);
                     app.begin_shutdown();
                 }
@@ -6859,7 +6936,11 @@ fn run_at_inner(
                             },
                         ))
                     {
-                        diagnostics.failure("desktop-open-material", APP_FAILURE);
+                        diagnostics.failure_with_kind(
+                            "desktop-open-material",
+                            APP_FAILURE,
+                            "desktop-open-material",
+                        );
                         callback_failure = Some(error);
                         stop.fault();
                         return Ok(());
@@ -6970,7 +7051,12 @@ fn run_at_inner(
                     diagnostics.note(owner, None);
                 }
             }
-            let report = diagnostics.report_failure("shutdown-timeout", TIMEOUT, "关闭时部分后台任务未在时限内归还");
+            let report = diagnostics.report_failure_with_kind(
+                "shutdown-timeout",
+                TIMEOUT,
+                "shutdown-timeout",
+                "关闭时部分后台任务未在时限内归还",
+            );
             eprintln!("{report}");
             eprintln!(
                 "关闭所有权状态：fault={} irreversible={} writer_closed={} workers_finished={} shell_finished={} backup_exit_ready={} local_quiescent={} web_maintenance_pending={} exiting={}。",
@@ -6994,7 +7080,12 @@ fn run_at_inner(
     });
     let result = result.map_err(|failure| {
         let detail = callback_failure.unwrap_or_else(|| failure.error.to_string());
-        diagnostics.report_failure(failure.stage, failure.error.code().0 as u32, &detail)
+        diagnostics.report_failure_with_kind(
+            failure.stage,
+            failure.error.code().0 as u32,
+            failure_kind(&failure.error),
+            &detail,
+        )
     });
     // Native pump has ended. Normal authorized exit already closed SQLite on its
     // worker. Do not join a still-running domain from this UI owner.
@@ -7002,9 +7093,10 @@ fn run_at_inner(
         if let Err(error) = &result {
             eprintln!("{error}");
         } else {
-            let report = diagnostics.report_failure(
+            let report = diagnostics.report_failure_with_kind(
                 "host-exit-with-owners",
                 APP_FAILURE,
+                "host-exit-with-owners",
                 "Windows 宿主在资源归还前退出",
             );
             eprintln!("{report}");

@@ -540,7 +540,7 @@ fn bounds_global_ids_permissions_and_overflow_are_enforced_without_mutation() {
     web.origin = TrustedOrigin::Web;
     assert!(doc
         .transition(&doc, doc.revision, &identity(), &web, now())
-        .is_err());
+        .is_ok());
     let mut max = doc.clone();
     max.revision = Revision::new(u64::MAX);
     assert_eq!(

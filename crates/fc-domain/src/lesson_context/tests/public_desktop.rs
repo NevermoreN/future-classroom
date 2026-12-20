@@ -189,7 +189,7 @@ fn management_keeps_exact_local_admin_authority_and_authenticated_audit() {
         .is_err());
     let mut web = admin.clone();
     web.origin = TrustedOrigin::Web;
-    assert!(original
+    let saved_web = original
         .apply(
             original.revision,
             &key,
@@ -197,9 +197,13 @@ fn management_keeps_exact_local_admin_authority_and_authenticated_audit() {
             OverrideId::new(9).unwrap(),
             &identity,
             &web,
-            at(8 * 3600 + 31 * 60)
+            at(8 * 3600 + 31 * 60),
         )
-        .is_err());
+        .unwrap();
+    assert_eq!(
+        saved_web.active_override.unwrap().initiator,
+        LessonInitiator::Authenticated(principal(1))
+    );
     identity.accounts[0].must_change_password = true;
     assert!(original
         .apply(

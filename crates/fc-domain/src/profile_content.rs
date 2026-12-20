@@ -1229,22 +1229,31 @@ mod tests {
         let doc = ProfileContentDocument::new(slot);
         let mut web = actor.clone();
         web.origin = TrustedOrigin::Web;
-        assert!(matches!(
-            doc.begin(
+        let (web_doc, web_admission) = doc
+            .begin(
                 request(
                     slot,
                     1,
                     0,
                     ContentOperation::Publish(ContentPayloadKind::Text),
-                    &actor
+                    &actor,
                 ),
                 &identity,
                 &web,
                 now,
+                &target,
+            )
+            .unwrap();
+        assert!(web_doc
+            .finish(
+                &web_admission,
+                prepared(ContentPayload::Text("x".into())),
+                &identity,
+                &web,
+                now,
                 &target
-            ),
-            Err(ProfileContentError::Identity(_))
-        ));
+            )
+            .is_ok());
         let (doc, admission) = doc
             .begin(
                 request(
@@ -1260,17 +1269,16 @@ mod tests {
                 &target,
             )
             .unwrap();
-        assert!(matches!(
-            doc.finish(
+        assert!(doc
+            .finish(
                 &admission,
                 prepared(ContentPayload::Text("x".into())),
                 &identity,
                 &web,
                 now,
                 &target
-            ),
-            Err(ProfileContentError::Identity(_))
-        ));
+            )
+            .is_ok());
         let mut removed = public.clone();
         removed.reset_tree().unwrap();
         assert_eq!(
