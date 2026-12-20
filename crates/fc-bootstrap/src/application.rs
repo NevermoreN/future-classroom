@@ -6657,7 +6657,7 @@ fn run_at_inner(
     if probe && !autostart {
         app.window.show(true);
     }
-    app.local_web.open_when_ready = !autostart && !probe;
+    app.local_web.open_when_ready = (!autostart && !probe).then_some(true);
     app.start_local_web();
     module_registry::start_writer(&mut app, paths.clone(), clock)
         .map_err(|error| diagnostics.report_failure("writer-start", APP_FAILURE, &error))?;

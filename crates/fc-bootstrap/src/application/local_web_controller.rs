@@ -296,7 +296,7 @@ pub(super) struct Diagnostics {
 
 #[derive(Default)]
 pub(super) struct State {
-    pub(super) open_when_ready: bool,
+    pub(super) open_when_ready: Option<bool>,
     diagnostics: Arc<Mutex<Diagnostics>>,
     next_diagnostics: Option<Instant>,
     pending: Option<JobTicket<Result<Outcome>>>,
@@ -531,14 +531,14 @@ impl App {
                 }
             }
         }
-        if self.local_web.open_when_ready
-            && self.local_web.attached
+        if self.local_web.attached
             && !self.exiting
             && fc_bootstrap::local_management::url(true).is_some()
         {
-            self.local_web.open_when_ready = false;
-            if let Err(error) = self.open_local_web(true) {
-                self.local_web.failure = Some(error);
+            if let Some(settings) = self.local_web.open_when_ready.take() {
+                if let Err(error) = self.open_local_web(settings) {
+                    self.local_web.failure = Some(error);
+                }
             }
         }
         if !self.exiting
@@ -589,9 +589,14 @@ impl App {
                 .as_ref()
                 .is_none_or(LocalRuntime::is_quiescent)
     }
-    pub(super) fn open_local_web(&self, settings: bool) -> std::result::Result<(), String> {
-        let url = fc_bootstrap::local_management::url(settings)
-            .ok_or_else(|| self.local_web_unavailable())?;
+    pub(super) fn open_local_web(&mut self, settings: bool) -> std::result::Result<(), String> {
+        let Some(url) = fc_bootstrap::local_management::url(settings) else {
+            if !self.local_web.failed {
+                self.local_web.open_when_ready = Some(settings);
+            }
+            return Err(self.local_web_unavailable());
+        };
+        self.local_web.open_when_ready = None;
         fc_windows::startup::open_local_management(&url)
             .map_err(|_| "无法打开系统浏览器，请检查默认浏览器设置。".to_owned())
     }
