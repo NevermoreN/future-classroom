@@ -57,7 +57,7 @@ pub(super) fn requests(scene: &SceneSnapshot) -> Result<Vec<ImageRenderRequest>>
     if scene.cards.len() > 64 {
         return Err(invalid());
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(8);
     for (index, card) in scene.cards.iter().enumerate() {
         validate_identity(card)?;
         if let Some(identity) = card.content_identity {

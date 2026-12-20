@@ -1518,8 +1518,8 @@ impl DesktopRenderer {
         }
         // Retain these exact reservations through construction. Worker eviction
         // cannot return bytes while either this guard or a Card owns its Arc.
-        let mut ready = Vec::new();
-        for request in Self::image_requests(scene)? {
+        let mut ready = Vec::with_capacity(8);
+        for request in content::requests(scene)? {
             match self.raster.get(
                 &request.reference,
                 request.max_pixel_width,
