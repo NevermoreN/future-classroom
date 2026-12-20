@@ -99,9 +99,16 @@ export default function App() {
     const media = window.matchMedia('(display-mode: standalone)')
     const installationChanged = () => setInstalled(isPwaInstalled())
     const didInstall = () => setInstalled(true)
-    media.addEventListener('change', installationChanged)
+    const legacyMedia = media as MediaQueryList & { addListener?: (listener: (event: MediaQueryListEvent) => void) => void; removeListener?: (listener: (event: MediaQueryListEvent) => void) => void }
+    if (typeof legacyMedia.addEventListener === 'function') legacyMedia.addEventListener('change', installationChanged)
+    else legacyMedia.addListener?.(installationChanged)
     window.addEventListener('appinstalled', didInstall)
-    return () => { window.removeEventListener('hashchange', changed); media.removeEventListener('change', installationChanged); window.removeEventListener('appinstalled', didInstall) }
+    return () => {
+      window.removeEventListener('hashchange', changed)
+      if (typeof legacyMedia.removeEventListener === 'function') legacyMedia.removeEventListener('change', installationChanged)
+      else legacyMedia.removeListener?.(installationChanged)
+      window.removeEventListener('appinstalled', didInstall)
+    }
   }, [])
   if (route === '#/connect') return <AsyncBoundary><QuickConnect /></AsyncBoundary>
   if (route === '#/about') return <AsyncBoundary><About /></AsyncBoundary>
