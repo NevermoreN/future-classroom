@@ -144,11 +144,51 @@ fn check_automatic_lan(
                 .is_ok_and(|ip| ip.is_loopback())
         });
     let previous = control.live_lan_configuration();
+    let track_saved_address = saved.as_ref().is_some_and(|configuration| {
+        uses_default_lan_sources(configuration)
+            && configuration
+                .host
+                .as_str()
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| matches!(ip, std::net::IpAddr::V4(value) if value.is_private()))
+    });
+    let address = if saved.is_none() || track_saved_address {
+        certificate_provision::preferred_private_ipv4().map_err(|_| "无法读取本机校园网络地址")?
+    } else {
+        None
+    };
     let mut configuration = match saved {
+        Some(configuration) if track_saved_address => {
+            let Some(address) = address else {
+                return Err("等待校园网络分配可用的IPv4地址");
+            };
+            let host = address.to_string();
+            if configuration.host.as_str() == host {
+                configuration
+            } else {
+                let certificate =
+                    if tls_frontdoor::verify_listener_certificate(control.certificate(), &host)
+                        .is_ok()
+                    {
+                        control.certificate()
+                    } else {
+                        provision_teacher_certificate(&host, context, || true)
+                            .map_err(RuntimeError::message)?
+                    };
+                HttpsConfiguration::new(
+                    HttpsHost::parse(&host).map_err(|_| "校园地址无效")?,
+                    configuration.port,
+                    certificate,
+                )
+                .map_err(|_| "教师HTTPS默认配置无效")?
+                .with_source_networks(
+                    HttpsSourceNetworks::parse("10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16")
+                        .map_err(|_| "校园来源范围无效")?,
+                )
+            }
+        }
         Some(configuration) => configuration,
         None => {
-            let address = certificate_provision::preferred_private_ipv4()
-                .map_err(|_| "无法读取本机校园网络地址")?;
             let Some(address) = address else {
                 if previous.is_some() {
                     control
@@ -234,6 +274,17 @@ fn check_automatic_lan(
     prepare_teacher_firewall(control, configuration.port);
     control.set_lan_notice("校园HTTPS监听已就绪");
     Ok(())
+}
+
+fn uses_default_lan_sources(configuration: &HttpsConfiguration) -> bool {
+    let expected = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
+    configuration.source_networks.as_ref().is_none_or(|policy| {
+        policy.networks().len() == expected.len()
+            && policy
+                .networks()
+                .iter()
+                .all(|network| expected.contains(&network.as_str()))
+    })
 }
 
 pub(super) fn lan_resources(
