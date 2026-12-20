@@ -231,19 +231,19 @@ impl App {
                     .control
                     .as_ref()
                     .is_some_and(SessionControl::is_recovering)
-                || if !check_requested
-                    && self
+                || (!check_requested
+                    && if self
                         .updates
                         .control
                         .as_ref()
                         .is_some_and(UpdateControl::has_network_work)
-                {
-                    self.updates
-                        .next_io
-                        .is_some_and(|next| Instant::now() < next)
-                } else {
-                    self.updates.next.is_some_and(|next| Instant::now() < next)
-                }
+                    {
+                        self.updates
+                            .next_io
+                            .is_some_and(|next| Instant::now() < next)
+                    } else {
+                        self.updates.next.is_some_and(|next| Instant::now() < next)
+                    })
             {
                 return;
             }
