@@ -844,7 +844,9 @@ impl Controller {
                     && voice_only_change(control.health_gate().status(), scene.source_revision)
             })
         });
-        if !retain {
+        if retain {
+            self.renderer.revoke_input_keep_pixels();
+        } else {
             self.hide();
         }
     }
