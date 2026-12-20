@@ -24,7 +24,7 @@ export function aboutInfo(raw: unknown): AboutInfo {
 export default function About() {
   const [info, setInfo] = useState<AboutInfo | null>(null)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
-  const reload = useRef<(() => void) | null>(null)
+  const reload = useRef<(() => void) | null>(null), active = useRef<AbortController | null>(null)
   useEffect(() => {
     const lifecycle = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined, stopped = false, inFlight = false, failures = 0, request: AbortController | null = null
@@ -33,7 +33,7 @@ export default function About() {
       if (stopped || lifecycle.signal.aborted || inFlight) return
       if (document.visibilityState !== 'visible') { if (!stopped) schedule(10000); return }
       inFlight = true
-      const current = new AbortController(); request = current
+      const current = new AbortController(); request = current; active.current = current
       let timedOut = false
       const timeout = setTimeout(() => { timedOut = true; current.abort() }, 15000)
       try {
@@ -42,10 +42,11 @@ export default function About() {
         const next = aboutInfo(await readJson(response, current.signal))
         if (!current.signal.aborted && !lifecycle.signal.aborted) { setInfo(next); setError(''); failures = 0 }
       } catch {
-        if (!lifecycle.signal.aborted) { failures++; setError(timedOut ? '连接超时，正在稍后重试。' : '暂时无法连接未来教室。如果正在安装更新，程序重新启动后此页会自动恢复。') }
+        if (!lifecycle.signal.aborted && active.current === current) { failures++; setError(timedOut ? '连接超时，正在稍后重试。' : '暂时无法连接未来教室。如果正在安装更新，程序重新启动后此页会自动恢复。') }
       } finally {
         clearTimeout(timeout)
         if (request === current) request = null
+        if (active.current === current) active.current = null
         inFlight = false
         if (!stopped && !lifecycle.signal.aborted) schedule(document.visibilityState === 'visible' ? Math.min(30000, 3000 * 2 ** Math.min(failures, 3)) : 10000)
       }
@@ -54,20 +55,22 @@ export default function About() {
     reload.current = wake
     document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake)
     void load()
-    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); lifecycle.abort(); request?.abort(); reload.current = null }
+    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); lifecycle.abort(); request?.abort(); active.current?.abort(); active.current = null; reload.current = null }
   }, [])
   async function check() {
     if (!info?.actionToken || busy) return
     setBusy(true); setError('')
+    active.current?.abort()
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000)
+    active.current = controller
     try {
       const base = trustedApiBase(import.meta.env.BASE_URL, window.location.href)
       if (base.protocol !== 'https:') throw new ProtocolFault()
       const response = await fetch(new URL('about/check', base), { method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'X-FC-Update': info.actionToken }, body: JSON.stringify({ schemaVersion: 1 }) })
       if (!response.ok) throw new Error('请求未确认')
       setInfo(aboutInfo(await readJson(response, controller.signal))); reload.current?.()
-    } catch { setError('更新检查尚未确认，请查看下方状态。程序重启后会自动重新连接。') }
-    finally { clearTimeout(timer); setBusy(false) }
+    } catch { if (active.current === controller) setError('更新检查尚未确认，请查看下方状态。程序重启后会自动重新连接。') }
+    finally { clearTimeout(timer); if (active.current === controller) active.current = null; setBusy(false) }
   }
   return <main id="main-content" className="about-page"><Card className="about-card"><CardHeader><CardTitle role="heading" aria-level={1}>关于未来教室</CardTitle><CardDescription>查看本机版本与更新状态</CardDescription></CardHeader><CardContent>
     <p className="about-version">{info ? `版本 ${info.version}` : '正在读取版本…'}</p>
