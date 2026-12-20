@@ -842,7 +842,11 @@ impl Native {
                 }
             }
         }
-        if !self.restored {
+        // Do not repeatedly scan and replay the checkpoint while there is no
+        // usable private address. `configure` marks the catalog stale during
+        // an interface loss, and the next successful transport setup below
+        // will restore it exactly once.
+        if self.transport.is_some() && !self.restored {
             if let Some(metadata) =
                 TrustedCatalog::restore_metadata(&self.root.join("checkpoints"), &Protection)
                     .map_err(err)?

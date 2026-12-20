@@ -1109,6 +1109,27 @@ impl Controller {
         if self.images_verified == Some((scene.generation, scene.source_revision)) {
             return Ok(true);
         }
+        // A scene generation may change for a layout, clock, or focus update
+        // while the exact trusted image frames remain in the bounded cache.
+        // Reuse those frames immediately instead of hiding the desktop while
+        // an identical decode job runs again. The cache key includes the
+        // pinned media version, digest, and target dimensions, so a changed
+        // image or geometry still follows the guarded worker path below.
+        let cached = requests.iter().all(|request| {
+            self.raster
+                .get(
+                    &request.reference,
+                    request.max_pixel_width,
+                    request.max_pixel_height,
+                )
+                .ok()
+                .flatten()
+                .is_some()
+        });
+        if cached {
+            self.images_verified = Some((scene.generation, scene.source_revision));
+            return Ok(true);
+        }
         if self.images.is_some() || Instant::now() < self.next_images {
             return Ok(false);
         }
@@ -1430,7 +1451,6 @@ impl Controller {
             }
         }
         if recompose {
-            self.hide();
             let generation = match self.generation.next() {
                 Ok(generation) => generation,
                 Err(_) => {
@@ -1452,12 +1472,18 @@ impl Controller {
             ) {
                 Ok(scene) => scene,
                 Err(_) => {
+                    self.hide();
                     self.render_unavailable(
                         "桌面布局暂不可用；请调整组件尺寸或显示区域，管理功能仍可使用。",
                     );
                     return Ok(());
                 }
             };
+            // Build the replacement scene while the previous pixels are still
+            // published. Once the new scene is coherent, revoke the old input
+            // and swap the scene in one step. Invalid scenes still hide first
+            // so stale content is never left interactive.
+            self.hide();
             self.generation = generation;
             self.scene = Some(scene);
             self.work = Some(work);
