@@ -217,6 +217,11 @@ impl NetworkControl {
         }
         let mut s = self.0.lock().map_err(|_| "update control lock")?;
         s.configuration = configuration;
+        // Configuration and publication share one lifecycle. Replacing or
+        // removing the listener must revoke the previous repository in the
+        // same critical section, so a future caller cannot leave old payloads
+        // available while the new network scope is being established.
+        s.repository = None;
         s.revision = s
             .revision
             .checked_add(1)
