@@ -32,10 +32,11 @@ export function connectionInfo(raw: unknown): ConnectionInfo {
 export function ConnectionDetails({ info }: { info: ConnectionInfo }) {
   const entryUrl = info.entryUrl ? `${info.entryUrl}#/rooms` : null
   const [copyNotice, setCopyNotice] = useState('')
-  useEffect(() => setCopyNotice(''), [info.entryUrl])
+  const live = useRef(true)
+  useEffect(() => { live.current = true; setCopyNotice(''); return () => { live.current = false } }, [info.entryUrl])
   async function copy() {
-    try { await navigator.clipboard.writeText(entryUrl!); setCopyNotice('地址已复制。') }
-    catch { setCopyNotice('未能自动复制，请选中下方完整地址后复制。') }
+    try { await navigator.clipboard.writeText(entryUrl!); if (live.current) setCopyNotice('地址已复制。') }
+    catch { if (live.current) setCopyNotice('未能自动复制，请选中下方完整地址后复制。') }
   }
   return <>
     <p className="quick-connect-class"><strong>{info.schoolName}</strong><span>{info.className ?? '尚未绑定班级'}</span></p>

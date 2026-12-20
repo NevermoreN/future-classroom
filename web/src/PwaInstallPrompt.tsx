@@ -19,9 +19,9 @@ export default function PwaInstallPrompt() {
   useEffect(() => {
     live.current = true
     const media = window.matchMedia('(display-mode: standalone)')
-    function beforeInstall(event: Event) { event.preventDefault(); pending.current = event as InstallEvent; setDeferred(event as InstallEvent) }
-    function didInstall() { setInstalled(true); pending.current = null; setDeferred(null) }
-    function changed() { setInstalled(isPwaInstalled()) }
+    function beforeInstall(event: Event) { if (!live.current) return; event.preventDefault(); pending.current = event as InstallEvent; setDeferred(event as InstallEvent) }
+    function didInstall() { if (!live.current) return; setInstalled(true); pending.current = null; setDeferred(null) }
+    function changed() { if (live.current) setInstalled(isPwaInstalled()) }
     function showHelp() { void install() }
     window.addEventListener('beforeinstallprompt', beforeInstall)
     window.addEventListener('appinstalled', didInstall)
