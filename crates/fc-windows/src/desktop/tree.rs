@@ -962,8 +962,9 @@ pub(super) fn present(
         let roots = validate(source, &scene.cards)?;
         let mut total = 0;
         let mut target_reserve = 0;
-        let mut special = Vec::new();
-        let mut backgrounds = Vec::new();
+        let mut special =
+            Vec::with_capacity(scene.cards.len() + usize::from(scene.lesson_control.is_some()));
+        let mut backgrounds = Vec::with_capacity(source.nodes.len());
         for (i, n) in source.nodes.iter().enumerate() {
             if n.glass.is_some() && n.card_index.is_none() {
                 charge(&mut total, n.rect)?;
@@ -974,7 +975,7 @@ pub(super) fn present(
                 backgrounds.push((i, background(&renderer.graphics, n)?));
             }
         }
-        let mut groups = Vec::new();
+        let mut groups = Vec::with_capacity(roots.len());
         for node in roots {
             let rect = group_bounds(source, node)?;
             charge(&mut total, rect)?;
