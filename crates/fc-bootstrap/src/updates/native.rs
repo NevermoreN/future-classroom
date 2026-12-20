@@ -595,7 +595,11 @@ impl Native {
         }
         self.next_address_check = Some(now + Duration::from_secs(15));
         let sharing_before = self.firewall.as_ref().is_some_and(|(allowed, _)| *allowed);
-        if policy.share && (policy_changed || !sharing_before) {
+        // Recheck the product-specific rule on every scheduled network pass.
+        // A rule can be removed or blocked by Group Policy after startup, so
+        // only retrying while already restricted would leave stale sharing
+        // enabled indefinitely.
+        if policy.share {
             let status = fc_windows::system::prepare_update_firewall();
             self.firewall = Some((status.can_share(), status.message().to_string()));
         }
@@ -615,12 +619,20 @@ impl Native {
             .as_ref()
             .is_some_and(|(listener, _)| listener.host.as_str() == host);
         let sharing_allowed = self.firewall.as_ref().is_some_and(|(allowed, _)| *allowed);
+        let sharing_changed = sharing_before != sharing_allowed;
         if !policy_changed
             && same_address
-            && sharing_before == sharing_allowed
+            && !sharing_changed
             && (!policy.share || !sharing_allowed || control.network.listener_ready())
         {
             return Ok(());
+        }
+        if sharing_changed {
+            // A firewall transition is a publication boundary. Revoke the
+            // old repository immediately, then rebuild it from the latest
+            // authenticated checkpoint when sharing becomes safe again.
+            control.network.publish(None)?;
+            self.restored = false;
         }
         if !same_address && self.transport.take().is_some() {
             control.network.set_configuration(None)?;

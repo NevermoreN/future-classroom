@@ -42,7 +42,10 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
     const schedule = (delay: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void poll() }, delay) }
     const poll = async (resetDraft = false) => {
       if (stopped || controller.signal.aborted) return
-      if (document.visibilityState !== 'visible') return
+      // Keep a low-frequency retry while the tab starts in the background.
+      // Browsers normally dispatch visibilitychange, but retaining a timer
+      // also covers restored tabs and embedded webviews that skip that event.
+      if (document.visibilityState !== 'visible') { if (!stopped) schedule(10000); return }
       if (active.current || polling) { if (!stopped) schedule(3000); return }
       polling = true
       const shouldResetDraft = resetDraft || initialLoad
