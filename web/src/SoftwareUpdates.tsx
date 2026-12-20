@@ -32,8 +32,10 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
     if (!response.ok) throw new ApiError(response.status, errorCode(value))
     return value
   }
-  async function load(signal: AbortSignal, resetDraft = false) {
-    const next = status(await request('updates/status', signal)); setInfo(next)
+  async function load(signal: AbortSignal, resetDraft = false, canCommit: () => boolean = () => true) {
+    const next = status(await request('updates/status', signal))
+    if (!canCommit()) return
+    setInfo(next)
     if (resetDraft) setDraft({ enabled: next.enabled, download: next.download, share: next.share, installMode: next.installMode })
   }
   useEffect(() => {
@@ -49,8 +51,9 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
       if (active.current || polling) { if (!stopped) schedule(3000); return }
       polling = true
       const shouldResetDraft = resetDraft || initialLoad
+      const activeAtStart = active.current
       try {
-        await load(controller.signal, shouldResetDraft)
+        await load(controller.signal, shouldResetDraft, () => !stopped && active.current === activeAtStart)
         failures = 0; initialLoad = false
       } catch {
         if (!controller.signal.aborted) { failures++; if (shouldResetDraft) setNotice('暂时无法读取更新状态，请稍后重新读取。') }

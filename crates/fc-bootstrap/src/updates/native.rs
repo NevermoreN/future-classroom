@@ -610,6 +610,12 @@ impl Native {
             if self.transport.take().is_some() {
                 control.network.set_configuration(None)?;
             }
+            // A lost interface invalidates both the listener and the address
+            // advertised by the update server. Revoke the old repository now
+            // and rebuild it from the authenticated checkpoint after an
+            // interface returns.
+            control.network.publish(None)?;
+            self.restored = false;
             self.policy = Some(policy.clone());
             return self.notice(control, "discovering", "正在等待可用的校园网 IPv4 地址。");
         };
@@ -634,8 +640,14 @@ impl Native {
             control.network.publish(None)?;
             self.restored = false;
         }
-        if !same_address && self.transport.take().is_some() {
-            control.network.set_configuration(None)?;
+        if !same_address {
+            if self.transport.take().is_some() {
+                control.network.set_configuration(None)?;
+            }
+            if !sharing_changed {
+                control.network.publish(None)?;
+                self.restored = false;
+            }
         }
         let auth = Arc::new(match policy.group_id {
             Some(group) => restore_private_group(&self.root, group)?,

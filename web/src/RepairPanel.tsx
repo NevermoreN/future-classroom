@@ -35,7 +35,8 @@ export default function RepairPanel({ boot }: { boot: RepairBoot }) {
       if (stopped) return
       if (document.visibilityState !== 'visible') { schedule(5000); return }
       const phase = current.current?.phase
-      if (!['FINISHED', 'CANCELLED', 'FAILED', 'RETAINED'].includes(phase ?? '')) await read(false)
+      if (['FINISHED', 'CANCELLED', 'FAILED', 'RETAINED'].includes(phase ?? '')) return
+      await read(false)
       schedule(document.visibilityState === 'visible' ? 2000 : 5000)
     }
     const wake = () => { if (document.visibilityState === 'visible') { if (timer) window.clearTimeout(timer); schedule(0) } }

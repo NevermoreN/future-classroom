@@ -30,7 +30,8 @@ export default function About() {
     let timer: ReturnType<typeof setTimeout> | undefined, stopped = false, inFlight = false, failures = 0, request: AbortController | null = null
     const schedule = (delay: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void load() }, delay) }
     async function load() {
-      if (stopped || lifecycle.signal.aborted || document.visibilityState !== 'visible' || inFlight) return
+      if (stopped || lifecycle.signal.aborted || inFlight) return
+      if (document.visibilityState !== 'visible') { if (!stopped) schedule(10000); return }
       inFlight = true
       const current = new AbortController(); request = current
       let timedOut = false
