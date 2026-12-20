@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { installDismissKey, installGuidance, installHelpEvent } from './pwa-install'
+import { installDismissKey, installGuidance, installHelpEvent, listenForDisplayMode } from './pwa-install'
 import './pwa-install.css'
 
 type InstallEvent = Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }
@@ -24,15 +24,12 @@ export default function PwaInstallPrompt() {
     window.addEventListener('beforeinstallprompt', beforeInstall)
     window.addEventListener('appinstalled', didInstall)
     window.addEventListener(installHelpEvent, showHelp)
-    const legacyMedia = media as MediaQueryList & { addListener?: (listener: (event: MediaQueryListEvent) => void) => void; removeListener?: (listener: (event: MediaQueryListEvent) => void) => void }
-    if (typeof legacyMedia.addEventListener === 'function') legacyMedia.addEventListener('change', changed)
-    else legacyMedia.addListener?.(changed)
+    const removeMediaListener = listenForDisplayMode(media, changed)
     return () => {
       window.removeEventListener('beforeinstallprompt', beforeInstall)
       window.removeEventListener('appinstalled', didInstall)
       window.removeEventListener(installHelpEvent, showHelp)
-      if (typeof legacyMedia.removeEventListener === 'function') legacyMedia.removeEventListener('change', changed)
-      else legacyMedia.removeListener?.(changed)
+      removeMediaListener()
     }
   }, [])
   function later() { setHidden(true); setDetails(false); try { sessionStorage.setItem(installDismissKey, 'yes') } catch { /* The prompt still stays dismissed for this mounted page. */ } }

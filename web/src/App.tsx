@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { HttpApi, trustedApiBase } from './api/client'
 import { SessionController, type ViewState } from './api/controller'
-import { installHelpEvent } from './pwa-install'
+import { installHelpEvent, listenForDisplayMode } from './pwa-install'
 import { isPwaInstalled } from './PwaInstallPrompt'
 import { hasTransferTicket, transferTicketEvent } from './api/transfer-ticket'
 
@@ -99,14 +99,11 @@ export default function App() {
     const media = window.matchMedia('(display-mode: standalone)')
     const installationChanged = () => setInstalled(isPwaInstalled())
     const didInstall = () => setInstalled(true)
-    const legacyMedia = media as MediaQueryList & { addListener?: (listener: (event: MediaQueryListEvent) => void) => void; removeListener?: (listener: (event: MediaQueryListEvent) => void) => void }
-    if (typeof legacyMedia.addEventListener === 'function') legacyMedia.addEventListener('change', installationChanged)
-    else legacyMedia.addListener?.(installationChanged)
+    const removeMediaListener = listenForDisplayMode(media, installationChanged)
     window.addEventListener('appinstalled', didInstall)
     return () => {
       window.removeEventListener('hashchange', changed)
-      if (typeof legacyMedia.removeEventListener === 'function') legacyMedia.removeEventListener('change', installationChanged)
-      else legacyMedia.removeListener?.(installationChanged)
+      removeMediaListener()
       window.removeEventListener('appinstalled', didInstall)
     }
   }, [])

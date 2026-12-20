@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { runInNewContext } from 'node:vm'
 import { serviceWorkerSource } from '../scripts/pwa-build'
-import { installGuidance } from '../src/pwa-install'
+import { installGuidance, listenForDisplayMode } from '../src/pwa-install'
 import PwaInstallPrompt from '../src/PwaInstallPrompt'
 
 describe('PWA installation guidance', () => {
@@ -35,6 +35,21 @@ describe('PWA installation guidance', () => {
     expect(installGuidance({ ...environment, userAgent: 'iPhone MicroMessenger' }).steps).toContain('系统浏览器')
     expect(installGuidance({ ...environment, userAgent: 'Android Chrome' }).steps).toContain('浏览器菜单')
     expect(installGuidance({ ...environment, userAgent: 'Windows Chrome', touchPoints: 0 }).mobile).toBe(false)
+  })
+  it('supports both modern and legacy display-mode listeners', () => {
+    const modern: any = { addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    const modernListener = () => undefined
+    const removeModern = listenForDisplayMode(modern, modernListener)
+    expect(modern.addEventListener).toHaveBeenCalledWith('change', modernListener)
+    removeModern()
+    expect(modern.removeEventListener).toHaveBeenCalledWith('change', modernListener)
+
+    const legacy: any = { addListener: vi.fn(), removeListener: vi.fn() }
+    const legacyListener = () => undefined
+    const removeLegacy = listenForDisplayMode(legacy, legacyListener)
+    expect(legacy.addListener).toHaveBeenCalledWith(legacyListener)
+    removeLegacy()
+    expect(legacy.removeListener).toHaveBeenCalledWith(legacyListener)
   })
 })
 

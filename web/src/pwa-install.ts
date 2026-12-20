@@ -1,6 +1,17 @@
 export const installDismissKey = 'fc.pwa.install-dismissed'
 export const installHelpEvent = 'fc:show-install-help'
 export type InstallEnvironment = { userAgent: string; platform: string; touchPoints: number; standalone: boolean }
+type LegacyMediaQueryList = MediaQueryList & { addListener?: (listener: (event: MediaQueryListEvent) => void) => void; removeListener?: (listener: (event: MediaQueryListEvent) => void) => void }
+/** Subscribe to display-mode changes on modern browsers and older Safari. */
+export function listenForDisplayMode(media: MediaQueryList, listener: () => void): () => void {
+  const legacy = media as LegacyMediaQueryList
+  if (typeof legacy.addEventListener === 'function') legacy.addEventListener('change', listener)
+  else legacy.addListener?.(listener)
+  return () => {
+    if (typeof legacy.removeEventListener === 'function') legacy.removeEventListener('change', listener)
+    else legacy.removeListener?.(listener)
+  }
+}
 export function installGuidance(environment: InstallEnvironment): { mobile: boolean; steps: string } {
   const ua = environment.userAgent
   const ios = /iPhone|iPad|iPod/i.test(ua) || (environment.platform === 'MacIntel' && environment.touchPoints > 1)
