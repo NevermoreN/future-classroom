@@ -78,6 +78,7 @@ pub(super) struct Native {
     handoff: bool,
     restored: bool,
     restored_installer: bool,
+    installer_restore_retry_at: Option<Instant>,
     installed_seed: Option<[u8; 32]>,
     recovered_staging: bool,
     validated_stage: Option<[u8; 16]>,
@@ -248,6 +249,7 @@ impl UpdateControl {
                 handoff: false,
                 restored: false,
                 restored_installer: false,
+                installer_restore_retry_at: None,
                 installed_seed: None,
                 recovered_staging: false,
                 validated_stage: None,
@@ -812,9 +814,19 @@ impl Native {
         if !state.policy.participation_enabled() {
             return Ok(UpdateTick::Idle);
         }
-        if state.policy.share && !self.restored_installer {
-            self.restored_installer = true;
+        if state.policy.share
+            && !self.restored_installer
+            && self
+                .installer_restore_retry_at
+                .is_none_or(|at| Instant::now() >= at)
+        {
+            // The installer source may be materialized by the installer or a
+            // prior update handoff shortly after this worker starts. Retry a
+            // missing source at a bounded cadence instead of permanently
+            // disabling seeding after the first early lookup.
+            self.installer_restore_retry_at = Some(Instant::now() + Duration::from_secs(30));
             if let Some(path) = installer_lifecycle::installed_distribution_source().map_err(err)? {
+                self.restored_installer = true;
                 let source = packages::import_envelope_cancellable(
                     &path,
                     ROOT,
