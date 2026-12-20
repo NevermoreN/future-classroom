@@ -1392,6 +1392,20 @@ impl DesktopRenderer {
         });
         metrics
     }
+    /// Revoke public input surfaces while retaining already-published pixels.
+    /// This is only for a bounded authority transition. It never grants a
+    /// stale card a new input capability and avoids a visible full-layer flash.
+    pub fn revoke_input_keep_pixels(&mut self) {
+        if let Some(tree) = &self.tree {
+            tree.hide();
+        }
+        for card in &self.cards {
+            if let Some(input) = &card.input {
+                input.hide();
+            }
+        }
+        self.metrics.input_regions = 0;
+    }
     pub fn hide(&mut self) {
         if self.lesson_transition && !self.hidden_probe && !system_allows().unwrap_or(false) {
             self.end_lesson_transition();

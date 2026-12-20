@@ -1317,16 +1317,18 @@ impl Controller {
                 scene.valid_at(now) && voice_only_change(status, scene.source_revision)
             }) && DesktopRenderer::hidden_content_state().ok() == Some(None)
             {
-                // The writer still revokes every input/worker permit. Keep only
-                // already published pixels while its voice-only commit settles.
+                // Keep already published pixels while the voice-only commit
+                // settles, but revoke every native input surface immediately.
+                self.renderer.revoke_input_keep_pixels();
                 return Ok(());
             }
             if status.health == Health::AuthorityUpdating
                 && self.page.as_ref().is_some_and(|page| !page.cancelled)
             {
                 // Keep the exact page writer's capability during its own guarded
-                // transaction; hide native input without cancelling that writer.
-                self.renderer.hide();
+                // transaction. Hide native input without flashing card pixels or
+                // cancelling the writer.
+                self.renderer.revoke_input_keep_pixels();
                 self.clear_content_observation(ContentViewState::PendingRender);
                 self.material_events.clear();
                 self.lesson_event = None;
