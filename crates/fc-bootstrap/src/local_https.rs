@@ -36,6 +36,9 @@ use std::{
 // A quarter-second keeps QR/classroom refresh responsive while avoiding four
 // wakeups per second for an otherwise idle classroom service.
 const DISCOVERY_POLL_INTERVAL: Duration = Duration::from_millis(250);
+// Keep the idle control loop responsive without waking the classroom host
+// forty times a second when no request or worker completion is pending.
+const IDLE_CONTROL_INTERVAL: Duration = Duration::from_millis(50);
 
 pub struct PreparedLocal {
     pub port: u16,
@@ -1273,7 +1276,11 @@ where
             report.active_records == 0 && report.pending_jobs == 0 && report.cleanup_pending == 0;
         // Local HTTPS remains responsive during traffic, but should not spin
         // while the classroom has no active browser request.
-        std::thread::sleep(Duration::from_millis(if quiet { 25 } else { 1 }));
+        std::thread::sleep(if quiet {
+            IDLE_CONTROL_INTERVAL
+        } else {
+            Duration::from_millis(1)
+        });
     }
     drop(net);
     drop(uploads);

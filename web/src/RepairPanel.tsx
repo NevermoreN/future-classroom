@@ -31,7 +31,7 @@ export default function RepairPanel({ boot }: { boot: RepairBoot }) {
     let timer: number | undefined
     let stopped = false
     const terminal = () => ['FINISHED', 'CANCELLED', 'FAILED', 'RETAINED'].includes(current.current?.phase ?? '')
-    const schedule = (delay: number) => { if (!stopped) timer = window.setTimeout(run, delay) }
+    const schedule = (delay: number) => { if (!stopped) { if (timer) window.clearTimeout(timer); timer = window.setTimeout(run, delay) } }
     const run = async () => {
       if (stopped) return
       if (document.visibilityState !== 'visible') { schedule(5000); return }

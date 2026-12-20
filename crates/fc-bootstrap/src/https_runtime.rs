@@ -29,6 +29,9 @@ use std::{
 };
 
 pub const STOP_BUDGET: Duration = Duration::from_secs(5);
+// Active requests keep the 1 ms path below. Idle hosts use a 50 ms tick to
+// avoid unnecessary CPU wakeups while retaining prompt control and shutdown.
+const IDLE_CONTROL_INTERVAL: Duration = Duration::from_millis(50);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeError {
     Busy,
@@ -570,7 +573,11 @@ where
             report.active_records == 0 && report.pending_jobs == 0 && report.cleanup_pending == 0;
         // Keep active connections responsive while reducing idle wakeups when
         // the HTTPS runtime has no request or worker completion to drain.
-        std::thread::sleep(Duration::from_millis(if quiet { 25 } else { 1 }));
+        std::thread::sleep(if quiet {
+            IDLE_CONTROL_INTERVAL
+        } else {
+            Duration::from_millis(1)
+        });
     }
     // Both Hub registries have no Busy/Owned lease, quarantine is empty, and
     // all original Net tickets/native IO returned. Native SSPI Drop/join is
