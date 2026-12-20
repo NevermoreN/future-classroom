@@ -16,7 +16,7 @@
 .classroom-filters button { padding: 9px 16px; border-radius: 10px; color: #526580; cursor: pointer; font: inherit; }
 .classroom-filters button[aria-pressed="true"] { color: #2c55b5; background: #e4ecff; font-weight: 700; }
 .classroom-filters button:focus-visible { outline: 2px solid #426dca; }
-.classroom-status { color: #66758b; font-size: .9rem; line-height: 1.7; margin: 16px 0; }
+.classroom-status { color: #5e6d82; font-size: .9rem; line-height: 1.7; margin: 16px 0; }
 .classroom-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 18px; }
 .classroom-card { display: flex; flex-direction: column; align-items: start; padding: 22px; border: 1px solid #dfe6f2; border-radius: 18px; background: white; box-shadow: 0 4px 14px #34456706; }
 .classroom-card-top { display: flex; justify-content: space-between; align-items: center; width: 100%; color: #496bbb; font-size: .8rem; margin-bottom: 12px; }
@@ -25,5 +25,5 @@
 .classroom-address { font-size: .8rem; color: #66778f; overflow-wrap: anywhere; margin: 0 0 20px; }
 .classroom-card > button:last-child, .classroom-card > a:last-child { margin-top: auto; }
 .classroom-confirm { padding: 12px; background: #fff7e8; border-radius: 10px; font-size: .85rem; line-height: 1.65; margin-bottom: 18px; }
-.classroom-home-footer, .classroom-empty { color: #6a7890; font-size: .85rem; line-height: 1.8; margin-top: 28px; }
+.classroom-home-footer, .classroom-empty { color: #5a6980; font-size: .85rem; line-height: 1.8; margin-top: 28px; }
 @media (max-width: 640px) { .classroom-home { padding: 24px 16px; } .classroom-install { align-items: stretch; flex-direction: column; padding: 20px; gap: 16px; } .classroom-home-header h1 { font-size: 1.7rem; } .classroom-toolbar { align-items: stretch; } .classroom-search { padding: 9px; } .classroom-toolbar button { height: auto; padding-inline: 12px; } }
