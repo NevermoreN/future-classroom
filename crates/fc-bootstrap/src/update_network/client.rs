@@ -454,6 +454,7 @@ struct Session {
     request_sent: bool,
     pending_tls: bool,
     cipher: Vec<u8>,
+    cipher_pos: usize,
     wire: Vec<u8>,
     read_buffer: Vec<u8>,
     wire_pos: usize,
@@ -488,6 +489,7 @@ impl Session {
             request_sent: false,
             pending_tls: false,
             cipher: Vec::new(),
+            cipher_pos: 0,
             wire: Vec::new(),
             read_buffer: Vec::with_capacity(CHUNK),
             wire_pos: 0,
@@ -511,6 +513,29 @@ impl Session {
             return Ok(true);
         }
         Ok(false)
+    }
+    fn pending_cipher(&self) -> &[u8] {
+        &self.cipher[self.cipher_pos..]
+    }
+    fn consume_cipher(&mut self, consumed: usize) -> Result<(), String> {
+        if consumed == 0 || consumed > self.pending_cipher().len() {
+            return Err("update TLS consumed bound".into());
+        }
+        self.cipher_pos += consumed;
+        if self.cipher_pos == self.cipher.len() {
+            self.cipher.clear();
+            self.cipher_pos = 0;
+        }
+        Ok(())
+    }
+    fn compact_cipher(&mut self) {
+        if self.cipher_pos == 0 {
+            return;
+        }
+        let remaining = self.pending_cipher().len();
+        self.cipher.copy_within(self.cipher_pos.., 0);
+        self.cipher.truncate(remaining);
+        self.cipher_pos = 0;
     }
     fn poll(&mut self, host: &mut TlsHttpHost, rate: u64) -> Result<Option<Vec<u8>>, String> {
         if self.closing {
@@ -553,10 +578,12 @@ impl Session {
                 match result.step {
                     UpdateTlsStep::NeedInput => self.need_read = true,
                     UpdateTlsStep::Handshake { complete } => {
-                        if result.consumed > self.cipher.len() {
+                        if result.consumed > self.pending_cipher().len() {
                             return Err("update handshake consumed bound".into());
                         }
-                        self.cipher.drain(..result.consumed);
+                        if result.consumed > 0 {
+                            self.consume_cipher(result.consumed)?;
+                        }
                         self.handshake_complete = complete;
                         self.wire = result.output;
                         self.wire_pos = 0;
@@ -567,10 +594,10 @@ impl Session {
                         self.wire_pos = 0;
                     }
                     UpdateTlsStep::Plaintext => {
-                        if result.consumed == 0 || result.consumed > self.cipher.len() {
+                        if result.consumed == 0 || result.consumed > self.pending_cipher().len() {
                             return Err("update plaintext consumed bound".into());
                         }
-                        self.cipher.drain(..result.consumed);
+                        self.consume_cipher(result.consumed)?;
                         self.need_read = false;
                         let body = self.parser.feed(&result.output)?;
                         if self.parser.complete() {
@@ -599,14 +626,14 @@ impl Session {
             } else if self.handshake_complete && !self.request_sent {
                 self.request_sent = true;
                 Some((UpdateTlsCall::Encrypt, self.request.as_slice()))
-            } else if !self.cipher.is_empty() && !self.need_read {
+            } else if !self.pending_cipher().is_empty() && !self.need_read {
                 Some((
                     if self.handshake_complete {
                         UpdateTlsCall::Decrypt
                     } else {
                         UpdateTlsCall::Handshake
                     },
-                    self.cipher.as_slice(),
+                    self.pending_cipher(),
                 ))
             } else {
                 None
@@ -620,6 +647,7 @@ impl Session {
         if now < self.next_read {
             return Ok(None);
         }
+        self.compact_cipher();
         let capacity = CHUNK
             .checked_sub(self.cipher.len())
             .ok_or("update ciphertext bound")?;
