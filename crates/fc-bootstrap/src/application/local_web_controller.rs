@@ -296,7 +296,7 @@ pub(super) struct Diagnostics {
 
 #[derive(Default)]
 pub(super) struct State {
-    pub(super) open_when_ready: Option<bool>,
+    pub(super) open_when_ready: Option<PendingNavigation>,
     diagnostics: Arc<Mutex<Diagnostics>>,
     next_diagnostics: Option<Instant>,
     pending: Option<JobTicket<Result<Outcome>>>,
@@ -313,6 +313,13 @@ pub(super) struct State {
     failure_reason: Option<&'static str>,
     failed: bool,
     pub(super) failure: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PendingNavigation {
+    LocalWeb { settings: bool },
+    QuickConnect,
+    About,
 }
 
 impl App {
@@ -535,8 +542,13 @@ impl App {
             && !self.exiting
             && fc_bootstrap::local_management::url(true).is_some()
         {
-            if let Some(settings) = self.local_web.open_when_ready.take() {
-                if let Err(error) = self.open_local_web(settings) {
+            if let Some(navigation) = self.local_web.open_when_ready.take() {
+                let result = match navigation {
+                    PendingNavigation::LocalWeb { settings } => self.open_local_web(settings),
+                    PendingNavigation::QuickConnect => self.open_quick_connect(),
+                    PendingNavigation::About => self.open_about(),
+                };
+                if let Err(error) = result {
                     self.local_web.failure = Some(error);
                 }
             }
@@ -592,7 +604,7 @@ impl App {
     pub(super) fn open_local_web(&mut self, settings: bool) -> std::result::Result<(), String> {
         let Some(url) = fc_bootstrap::local_management::url(settings) else {
             if !self.local_web.failed {
-                self.local_web.open_when_ready = Some(settings);
+                self.local_web.open_when_ready = Some(PendingNavigation::LocalWeb { settings });
             }
             return Err(self.local_web_unavailable());
         };
@@ -600,15 +612,25 @@ impl App {
         fc_windows::startup::open_local_management(&url)
             .map_err(|_| "无法打开系统浏览器，请检查默认浏览器设置。".to_owned())
     }
-    pub(super) fn open_quick_connect(&self) -> std::result::Result<(), String> {
-        let url = fc_bootstrap::local_management::quick_connect_url()
-            .ok_or_else(|| self.local_web_unavailable())?;
+    pub(super) fn open_quick_connect(&mut self) -> std::result::Result<(), String> {
+        let Some(url) = fc_bootstrap::local_management::quick_connect_url() else {
+            if !self.local_web.failed {
+                self.local_web.open_when_ready = Some(PendingNavigation::QuickConnect);
+            }
+            return Err(self.local_web_unavailable());
+        };
+        self.local_web.open_when_ready = None;
         fc_windows::startup::open_local_management(&url)
             .map_err(|_| "无法打开系统浏览器，请检查默认浏览器设置。".to_owned())
     }
-    pub(super) fn open_about(&self) -> std::result::Result<(), String> {
-        let url = fc_bootstrap::local_management::about_url()
-            .ok_or_else(|| self.local_web_unavailable())?;
+    pub(super) fn open_about(&mut self) -> std::result::Result<(), String> {
+        let Some(url) = fc_bootstrap::local_management::about_url() else {
+            if !self.local_web.failed {
+                self.local_web.open_when_ready = Some(PendingNavigation::About);
+            }
+            return Err(self.local_web_unavailable());
+        };
+        self.local_web.open_when_ready = None;
         fc_windows::startup::open_local_management(&url)
             .map_err(|_| "无法打开系统浏览器，请检查默认浏览器设置。".to_owned())
     }
