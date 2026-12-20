@@ -72,7 +72,15 @@ export function pwaBuild(): Plugin {
         const chunk = chunks.get(fileName)
         if (chunk?.type === 'chunk') for (const imported of chunk.imports) shellChunks.add(imported)
       }
-      const shellFiles = ['index.html', ...Object.keys(extra), ...[...shellChunks], ...bundleAssets.filter(name => name.endsWith('.css'))].filter((name, index, all) => all.indexOf(name) === index).sort()
+      // Keep assets referenced by the first screen beside its shell chunks. This
+      // matters when a generated image is externalized instead of inlined. Lazy
+      // tutorial and social images remain runtime-only so SW installation stays
+      // small and quick.
+      const shellAssets = bundleAssets.filter(name => [...shellChunks].some(fileName => {
+        const chunk = chunks.get(fileName)
+        return chunk?.type === 'chunk' && chunk.code.includes(name)
+      }))
+      const shellFiles = ['index.html', ...Object.keys(extra), ...[...shellChunks], ...bundleAssets.filter(name => name.endsWith('.css')), ...shellAssets].filter((name, index, all) => all.indexOf(name) === index).sort()
       const runtimeFiles = bundleAssets.filter(name => !shellFiles.includes(name)).sort()
       const hash = createHash('sha256')
       for (const name of Object.keys(bundle).sort()) {
