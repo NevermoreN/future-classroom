@@ -109,6 +109,31 @@ pub(super) fn retain_lesson_windows(renderer: &mut DesktopRenderer) {
         }
     }
 }
+
+/// Keep visible root layers alive while a normal scene replacement is built.
+/// The new tree reuses matching HWNDs and publishes its pixels before any old
+/// unmatched layer is hidden. This removes the blank frame caused by hiding a
+/// complete desktop before the replacement scene has finished composing.
+pub(super) fn retain_visible_windows(renderer: &mut DesktopRenderer) {
+    let Some(mut tree) = renderer.tree.take() else {
+        return;
+    };
+    for group in tree.groups.drain(..) {
+        group.input.clear_input();
+        if renderer.retained_windows.len() >= 128
+            || !unsafe { IsWindowVisible(group.input.surface.window.0) }.as_bool()
+        {
+            continue;
+        }
+        let InputStrip { surface, state } = group.input;
+        renderer.retained_windows.push(RetainedDesktopWindow {
+            key: tree.tree.nodes[group.node].key,
+            rect: surface.rect,
+            window: surface.window,
+            state,
+        });
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Area {
     left: i32,
@@ -911,8 +936,15 @@ pub(super) fn present(
             || t.lesson_control != scene.lesson_control
     });
     if changed {
-        renderer.hide();
-        retain_lesson_windows(renderer);
+        if renderer.lesson_transition {
+            renderer.hide();
+            retain_lesson_windows(renderer);
+        } else {
+            retain_visible_windows(renderer);
+            // Existing root windows remain visible as a bridge. New windows
+            // must still take the restoring publication path below.
+            renderer.hidden = true;
+        }
         renderer.tree = None;
         renderer.cards.clear();
         renderer.last_scene = None;
@@ -1302,6 +1334,7 @@ pub(super) fn present(
             renderer.end_lesson_transition();
         }
         renderer.hide();
+        renderer.clear_retained_windows();
     } else if result.as_ref().is_ok_and(|o| {
         matches!(
             o,

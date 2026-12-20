@@ -1491,6 +1491,7 @@ impl DesktopRenderer {
         if result.is_err() {
             self.end_lesson_transition();
             self.hide();
+            self.clear_retained_windows();
             self.refresh_metrics();
         }
         result
