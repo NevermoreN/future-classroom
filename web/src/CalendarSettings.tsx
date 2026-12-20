@@ -121,7 +121,7 @@ export function PublicCalendarSettings({ csrf, dirty, updated }: { csrf: string;
   const pageSize = 12, changes = candidate?.changes, total = changes?.length ?? 0
   return <Section title="获取公共节假日" description="在教室电脑获取并核对来源。补班仍需指定使用哪一天的课表。">
     <div className="admin-action-row">
-      <Field label="年度"><Input type="number" min={1} max={9999} value={year} disabled={busy} onChange={e => { setYear(e.target.value); setValue(null); setNotice('') }} /></Field>
+      <Field label="年度"><Input type="number" min={1} max={9999} value={year} disabled={busy} onChange={e => { running.current?.abort(); running.current = null; setBusy(false); setYear(e.target.value); setValue(null); setNotice('') }} /></Field>
       <Button type="button" variant="outline" disabled={!valid || busy} onClick={() => { void read() }}>读取状态</Button>
       <Button type="button" disabled={!valid || dirty || busy} onClick={() => { void read({ action: 'download' }) }}>下载候选</Button>
     </div>

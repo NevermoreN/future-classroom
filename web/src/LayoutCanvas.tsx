@@ -14,13 +14,13 @@ interface Gesture { pointer: number; startX: number; startY: number; frame: Canv
 export default function LayoutCanvas({ value, revision, session, onRevoked, selected, onSelect, onChange, onRemove, onGeometry }: { value: LayoutData; revision: string; session: Session; onRevoked: () => void; selected: string; onSelect: (id: string) => void; onChange: (next: LayoutData) => void; onRemove: () => void; onGeometry: (geometry: PreviewGeometry) => void }) {
   const [api] = useState(() => new PreviewHttpApi(trustedApiBase(import.meta.env.BASE_URL, window.location.href)))
   const [geometry, setGeometry] = useState<PreviewGeometry | null>(null), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false), [zoom, setZoom] = useState(100), [localFrame, setLocalFrame] = useState<CanvasFrame | null>(null), [refresh, setRefresh] = useState(0)
-  const surface = useRef<HTMLDivElement>(null), gesture = useRef<Gesture | null>(null)
+  const surface = useRef<HTMLDivElement>(null), gesture = useRef<Gesture | null>(null), previewGeneration = useRef(0)
   useEffect(() => {
-    const controller = new AbortController(), timer = window.setTimeout(async () => {
+    const controller = new AbortController(), generation = ++previewGeneration.current, timer = window.setTimeout(async () => {
       setBusy(true); setNotice('')
-      try { const next = await api.preview({ layout: value, expectedRevision: revision }, session.csrf, controller.signal); if (!controller.signal.aborted) { setGeometry(next); onGeometry(next) } }
-      catch (error) { if (!isAborted(error) && !controller.signal.aborted) { if (error instanceof ApiError && error.status === 401) onRevoked(); else setNotice(error instanceof ApiError && error.status === 409 ? '桌面设置已变化，请重新读取后继续。' : '无法载入桌面画布，请检查连接或设置后重试。') } }
-      finally { if (!controller.signal.aborted) setBusy(false) }
+      try { const next = await api.preview({ layout: value, expectedRevision: revision }, session.csrf, controller.signal); if (!controller.signal.aborted && previewGeneration.current === generation) { setGeometry(next); onGeometry(next) } }
+      catch (error) { if (!isAborted(error) && !controller.signal.aborted && previewGeneration.current === generation) { if (error instanceof ApiError && error.status === 401) onRevoked(); else setNotice(error instanceof ApiError && error.status === 409 ? '桌面设置已变化，请重新读取后继续。' : '无法载入桌面画布，请检查连接或设置后重试。') } }
+      finally { if (previewGeneration.current === generation) setBusy(false) }
     }, 250)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [value, revision, session.csrf, api, refresh])
