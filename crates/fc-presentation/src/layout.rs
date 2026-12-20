@@ -160,21 +160,23 @@ impl<'a> Solver<'a> {
     fn children(&self, n: Ref<'a>) -> Vec<Ref<'a>> {
         if matches!(n.node().kind, NodeKind::Outlet { .. }) {
             if let Some(tree) = self.subject {
-                return vec![Ref {
+                return Vec::from([Ref {
                     tree,
                     id: tree.root,
-                }];
+                }]);
             }
         }
-        n.node()
-            .children
-            .iter()
-            .map(|id| Ref {
+        let mut children = Vec::with_capacity(n.node().children.len());
+        for id in &n.node().children {
+            let child = Ref {
                 tree: n.tree,
                 id: *id,
-            })
-            .filter(|c| !matches!(c.node().kind, NodeKind::Widget(WidgetKind::Recess)))
-            .collect()
+            };
+            if !matches!(child.node().kind, NodeKind::Widget(WidgetKind::Recess)) {
+                children.push(child);
+            }
+        }
+        children
     }
     fn active(&self, n: Ref<'a>) -> bool {
         match n.node().kind {
@@ -474,7 +476,7 @@ impl<'a> Solver<'a> {
             .into_iter()
             .filter(|c| self.active(*c))
             .collect();
-        let mut placed = Vec::new();
+        let mut placed = Vec::with_capacity(cs.len());
         let mut used_w: f32 = 0.;
         let mut used_h: f32 = 0.;
         if flow == Flow::Column {
@@ -726,7 +728,7 @@ pub fn compose_layout(
             0.
         };
     let root_rect = b.rect;
-    let mut nodes = Vec::new();
+    let mut nodes = Vec::with_capacity(MAX_LAYOUT_NODES);
     // Keep the measured viewport (including percentage sizing and padding),
     // but anchor the card/background geometry rather than its empty margins.
     // Clip to the desktop only after translation so no content is lost first.
@@ -809,7 +811,7 @@ pub fn compose_layout(
     if nodes.len() > MAX_LAYOUT_NODES {
         return Err(TreeLayoutError::Capacity);
     }
-    let mut manual_viewports = Vec::new();
+    let mut manual_viewports = Vec::with_capacity(nodes.len());
     for node in &nodes {
         let tree = if node.key.scope == public.scope {
             Some(public)
