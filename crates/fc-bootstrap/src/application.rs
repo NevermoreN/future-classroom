@@ -323,50 +323,6 @@ fn fatal(error: &Failure) -> bool {
     )
 }
 
-fn failure_kind(error: &Failure) -> &'static str {
-    match error {
-        Failure::Backend(error) => match error {
-            BackendError::Storage(error) => match error {
-                fc_storage::StorageError::LoginCapacity => "backend.storage.login_capacity",
-                fc_storage::StorageError::Database => "backend.storage.database",
-                fc_storage::StorageError::AuthorityUnavailable => "backend.storage.authority",
-                fc_storage::StorageError::WorkerPanicked => "backend.storage.worker_panicked",
-                fc_storage::StorageError::PublicationFailed { .. } => {
-                    "backend.storage.publication_failed"
-                }
-                _ => "backend.storage",
-            },
-            BackendError::Identity(_) => "backend.identity",
-            BackendError::Content(_) => "backend.content",
-            BackendError::Schedule(_) => "backend.schedule",
-            BackendError::Calendar(_) => "backend.calendar",
-            BackendError::Autostart(_) => "backend.autostart",
-            BackendError::Updates(_) => "backend.updates",
-            BackendError::Lesson(_) => "backend.lesson",
-            BackendError::Display(_) => "backend.display",
-            BackendError::HttpsSettings(_) => "backend.https",
-            BackendError::SubjectVisual(_) => "backend.subject_visual",
-            BackendError::Profile(_) => "backend.profile",
-            BackendError::ProfileContent(_) => "backend.profile_content",
-            BackendError::Material(_) => "backend.material",
-            BackendError::Voice(_) => "backend.voice",
-            BackendError::Session(_) => "backend.session",
-            BackendError::InvalidCredentials => "backend.invalid_credentials",
-            BackendError::CryptoUnavailable => "backend.crypto",
-            BackendError::CorruptCredential => "backend.credential",
-            BackendError::InvalidInput => "backend.invalid_input",
-            BackendError::Overflow => "backend.overflow",
-            BackendError::Closed => "backend.closed",
-        },
-        Failure::Autostart(_) => "autostart",
-        Failure::Web(_) => "web",
-        Failure::Input(_) => "input",
-        Failure::Deployment(_) => "deployment",
-        Failure::Stopped => "stopped",
-        #[cfg(test)]
-        Failure::LostCompletedHistoryForTest => "test",
-    }
-}
 impl From<BackendError> for Failure {
     fn from(e: BackendError) -> Self {
         Self::Backend(e)
@@ -7083,7 +7039,7 @@ fn run_at_inner(
         diagnostics.report_failure_with_kind(
             failure.stage,
             failure.error.code().0 as u32,
-            failure_kind(&failure.error),
+            failure.stage,
             &detail,
         )
     });
