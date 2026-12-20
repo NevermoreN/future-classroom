@@ -7,14 +7,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { trustedApiBase } from './api/client'
 import { ContentController, draftValid, type ContentState, type EditorState } from './api/content-controller'
 import type { ContentKind, ContentViewState, ScopeItem } from './api/content-protocol'
-import MaterialsPane from './MaterialsPane'
 import { VoiceHttpApi } from './api/voice-client'
 import { VoiceController, emptyVoice, type VoiceState } from './api/voice-controller'
 import { RecorderController, type RecorderState } from './voice/recorder'
-import VoicePane from './VoicePane'
 import { MaterialController, emptyMaterials, type MaterialState } from './api/material-controller'
 import type { Role, Session } from './api/protocol'
 const AdminWorkspace = lazy(() => import('./AdminWorkspace'))
+const MaterialsPane = lazy(() => import('./MaterialsPane'))
+const VoicePane = lazy(() => import('./VoicePane'))
 const roles: Record<Role, string> = { GLOBAL_ADMIN: '全局主管理员', TEACHER_ADMIN: '教师管理员', USER: '普通用户' }
 const empty: ContentState = { kind: 'HOMEWORK', page: null, editor: null, busy: false, pageBlocked: false, notice: '', previousOffset: null }
 const presentationLabels: Record<ContentViewState, string> = {
@@ -139,7 +139,7 @@ export default function TeacherWorkspace({ session, onLogout, onRefresh, onRevok
         <Card className="feature-card"><CardContent><span className="feature-icon green"><BookOpen size={24} /></span><h3>今日提醒</h3><p>管理本安装学校共同的当天提醒</p><Button variant="ghost" disabled={!canManage} onClick={() => open('REMINDER')}>{canManage ? '查看共同提醒' : '当前账号无管理权限'}<ChevronRight size={16} /></Button></CardContent></Card>
       </div>
       <Card className="scope-card"><CardHeader><CardTitle role="heading" aria-level={2}>内容按白板授权读取</CardTitle><CardDescription>班级、科目和内容所属老师的名称由服务返回。进入作业或提醒后分页加载，不以页面输入扩展权限。</CardDescription></CardHeader><CardContent><p className="empty-scope">未保存草稿仅保留在本页内存。切换、刷新或离页前会提示；撤销会话后立即停止操作并清除编辑信息。</p></CardContent></Card>
-    </> : page === 'VOICE' ? <VoicePane state={voice} controller={voiceOwner.current} recorder={recorder.current} recording={recording} /> : page === 'MATERIALS' ? <MaterialsPane state={materials} controller={materialOwner.current} consent={consent} /> : <>
+    </> : page === 'VOICE' ? <Suspense fallback={<p className="loading-content" role="status">正在加载语音播报…</p>}><VoicePane state={voice} controller={voiceOwner.current} recorder={recorder.current} recording={recording} /></Suspense> : page === 'MATERIALS' ? <Suspense fallback={<p className="loading-content" role="status">正在加载课堂资料…</p>}><MaterialsPane state={materials} controller={materialOwner.current} consent={consent} /></Suspense> : <>
       <div className="content-toolbar"><span><BookOpen size={16} />{scopes && scopes.kind === page ? `白板日期 ${scopes.today}` : '正在核对白板日期与范围'}</span><Button variant="outline" disabled={state.busy} onClick={() => reload()}><RefreshCw />重新加载范围</Button></div>
       {state.notice && <p className="content-notice attention" role="status"><CircleAlert size={17} />{state.notice}</p>}
       {state.busy && !scopes && <p className="loading-content" role="status"><LoaderCircle className="spinner" />正在读取白板授权范围…</p>}
