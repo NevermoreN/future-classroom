@@ -32,6 +32,14 @@ describe('administrator workflows', () => {
     await beginRepairSession(api, { capability: '2b'.repeat(32) })
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+  it('clears a failed exchange without poisoning the next repair entry', async () => {
+    const credentials = { session: 'b'.repeat(64), csrf: 'c'.repeat(64) }, fetcher = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockImplementation(() => Promise.resolve(json(credentials))), api = new RepairHttpApi(base, fetcher)
+    await expect(beginRepairSession(api, { capability: '3c'.repeat(32) })).rejects.toThrow()
+    await expect(beginRepairSession(api, { capability: '4d'.repeat(32) })).resolves.toEqual(credentials)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
   it('groups outlet content once and does not offer fixed widgets inside it', () => {
     expect(allowedLayoutAdditions(layout, '1', 'public')).not.toContain('subject_text'); expect(allowedLayoutAdditions(layout, '2', 'public')).not.toContain('clock')
     const added = appendLayoutNode(layout, '2', 'subject_text', 'public'), wrapper = added.value.nodes.find(n => n.kind === 'container')!
