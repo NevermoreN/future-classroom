@@ -390,7 +390,7 @@ pub fn build_scene_with_content(
         matches!(&day, AcademicDay::Scheduled(day) if day.public_data_unverified);
     let lesson = resolve_lesson(&day, now, facts.schedule.automatic_gaps);
     let mut valid_until = None;
-    let mut course_rows = Vec::new();
+    let mut course_rows = Vec::with_capacity(8);
     if let AcademicDay::Scheduled(day) = &day {
         let weekday = day.source_date.weekday();
         let mut rows: Vec<_> = day
@@ -753,11 +753,11 @@ pub fn build_scene_with_content(
     }
     // Resolve every active widget by its immutable scoped identity. Public
     // outlet fallback is never hydrated while an exact subject tree replaces it.
-    let mut bound = Vec::new();
     let mut nodes = selected_widgets(&facts.profiles.public_layout.tree, profile.is_some());
     if let Some(profile) = profile {
         nodes.extend(selected_widgets(&profile.tree, false));
     }
+    let mut bound = Vec::with_capacity(nodes.len());
     for (key, widget) in nodes {
         let kind = widget.component_kind().ok_or(SceneError::Capacity)?;
         let independent = matches!(widget, WidgetKind::SubjectText | WidgetKind::SubjectImage);
@@ -862,7 +862,7 @@ pub fn build_scene_with_content(
         revision: p.revision,
         layout_revision: p.layout_revision,
     });
-    let mut cards = Vec::new();
+    let mut cards = Vec::with_capacity(paint_tree.nodes.len());
     for node in &mut paint_tree.nodes {
         let Some(widget) = node.widget_kind else {
             continue;
