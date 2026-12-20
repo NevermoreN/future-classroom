@@ -11,5 +11,5 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 # The login gate is process-wide with two KDF slots. Large developer hosts must
 # not turn unrelated fixture setup into an intentional overload test. Dedicated
 # saturation and race tests still exercise those limits explicitly.
-cargo test --workspace --locked -- --test-threads=2
+cargo test --workspace --locked -- --test-threads=1
 cargo run -p fc-bootstrap --locked -- --self-check
