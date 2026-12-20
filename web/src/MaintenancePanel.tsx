@@ -38,8 +38,8 @@ export default function MaintenancePanel({ session, onDirty = noDirty, onClose }
   async function refresh(explicit = true) {
     const current = credential.current; if (!current) return
     const controller = new AbortController(); poll.current?.abort(); poll.current = controller
-    try { const result = await api.readStatus(current, controller.signal); if (live.current && credential.current?.id === current.id) { apply(result.data.job); if (explicit) setNotice('已读取当前维护状态。') } }
-    catch (error) { if (live.current) failed(error) }
+    try { const result = await api.readStatus(current, controller.signal); if (live.current && poll.current === controller && credential.current?.id === current.id) { apply(result.data.job); if (explicit) setNotice('已读取当前维护状态。') } }
+    catch (error) { if (live.current && poll.current === controller) failed(error) }
   }
   async function refreshActive(explicit = false) {
     if (!csrf.current || credential.current) return
@@ -50,7 +50,7 @@ export default function MaintenancePanel({ session, onDirty = noDirty, onClose }
         setOtherJob(current)
         if (explicit || !current && otherTaskActive) setNotice(current ? '已读取当前维护状态。' : '维护位置已释放，可以开始新任务。')
       }
-    } catch (error) { if (explicit && live.current) failed(error) }
+    } catch (error) { if (explicit && live.current && poll.current === controller) failed(error) }
   }
   async function abandon() {
     const token = csrf.current
@@ -60,11 +60,11 @@ export default function MaintenancePanel({ session, onDirty = noDirty, onClose }
     poll.current?.abort()
     try {
       const current = await api.abandon(otherJob.id, token, controller.signal)
-      if (live.current) {
+      if (live.current && operation.current === controller) {
         setOtherJob(current)
         setNotice(current ? '已请求取消，正在等待资源清理。' : '维护位置已释放，可以开始新任务。')
       }
-    } catch (error) { if (live.current) { failed(error, true); await refreshActive() } }
+    } catch (error) { if (live.current && operation.current === controller) { failed(error, true); await refreshActive() } }
     finally { if (operation.current === controller) { locked.current = false; if (live.current) setBusy(false) } }
   }
   useEffect(() => {
@@ -95,26 +95,27 @@ export default function MaintenancePanel({ session, onDirty = noDirty, onClose }
     try {
       const status = await admin.read('status', controller.signal), input = kind === 'IMPORT' ? { kind, expectedRevision: status.revision, mode, fileName: file!.name, bytes: String(file!.size) } as const : { kind, expectedRevision: status.revision }
       const result = await api.createJob(input, session.csrf, controller.signal), capability = { id: result.data.job.id, proof: result.data.proof }
+      if (operation.current !== controller || controller.signal.aborted) return
       credential.current = capability; rememberMaintenance(capability)
       if (!live.current) return
       setTaskId(capability.id); apply(result.data.job); setMappingDirty(false); setNotice(kind === 'IMPORT' ? '任务已建立，正在上传所选备份…' : '维护任务已建立，正在准备…')
-      if (kind === 'IMPORT') { const uploaded = await api.upload(capability, file!, session.csrf, controller.signal); if (live.current) { apply(uploaded.data.job); setFile(null); setNotice('备份上传已完成；请先执行只读预检，再核对恢复范围。') } }
-    } catch (error) { if (live.current) { failed(error, true); if (!credential.current) await refreshActive() } }
+      if (kind === 'IMPORT') { const uploaded = await api.upload(capability, file!, session.csrf, controller.signal); if (live.current && operation.current === controller) { apply(uploaded.data.job); setFile(null); setNotice('备份上传已完成；请先执行只读预检，再核对恢复范围。') } }
+    } catch (error) { if (live.current && operation.current === controller) { failed(error, true); if (!credential.current) await refreshActive() } }
     finally { if (operation.current === controller) { locked.current = false; if (live.current) setBusy(false) } }
   }
   async function action(name: 'preflight' | 'mapping' | 'confirm' | 'cancel', input?: MaintenanceMapping | { expectedRevision: string; reviewedData: true; understoodReplacement: true }) {
     const current = credential.current; if (!current || locked.current && name !== 'cancel') return
     if (name === 'cancel') { if (!jobRef.current?.canCancel || jobRef.current.cancellationRequested) return; operation.current?.abort() }
     const controller = new AbortController(); operation.current = controller; locked.current = true; setBusy(true); setNotice(name === 'cancel' ? '正在请求安全取消，等待服务端清理确认…' : '正在提交本次维护操作…')
-    try { const result = await api.action(current, name, input, csrf.current, controller.signal); if (live.current) { apply(result.data.job); setMappingDirty(false); setNotice('已接收维护状态，以当前任务进度为准。') } }
-    catch (error) { if (live.current) failed(error, true) }
+    try { const result = await api.action(current, name, input, csrf.current, controller.signal); if (live.current && operation.current === controller) { apply(result.data.job); setMappingDirty(false); setNotice('已接收维护状态，以当前任务进度为准。') } }
+    catch (error) { if (live.current && operation.current === controller) failed(error, true) }
     finally { if (operation.current === controller) { locked.current = false; if (live.current) setBusy(false) } }
   }
   async function download() {
     const current = credential.current; if (!current || !job || job.kind !== 'EXPORT' || job.phase !== 'FINISHED' || !job.fileName || !job.bytes || locked.current) return
     const controller = new AbortController(); operation.current = controller; locked.current = true; setBusy(true); setDownloading(true); setDownloaded(0); setNotice('请选择备份保存位置。')
-    try { await downloadMaintenance(api.fileRequest(current), job.fileName, Number(job.bytes), controller.signal, bytes => { if (live.current) setDownloaded(bytes) }); if (live.current) setNotice('完整备份数据已交付保存，请在浏览器下载记录或所选位置查看文件。') }
-    catch (error) { if (live.current) { if (isAborted(error)) setNotice('本次下载已停止，服务器中的完整备份仍可重新下载。'); else failed(error) } }
+    try { await downloadMaintenance(api.fileRequest(current), job.fileName, Number(job.bytes), controller.signal, bytes => { if (live.current && operation.current === controller) setDownloaded(bytes) }); if (live.current && operation.current === controller) setNotice('完整备份数据已交付保存，请在浏览器下载记录或所选位置查看文件。') }
+    catch (error) { if (live.current && operation.current === controller) { if (isAborted(error)) setNotice('本次下载已停止，服务器中的完整备份仍可重新下载。'); else failed(error) } }
     finally { if (operation.current === controller) { locked.current = false; if (live.current) { setBusy(false); setDownloading(false) } } }
   }
   function closeTask() { if ((!job || !maintenanceTerminal(job.phase)) && !window.confirm('当前维护操作可能仍在继续。关闭此任务入口不会撤销已提交的恢复，确认继续？')) return; operation.current?.abort(); poll.current?.abort(); forgetMaintenance(); credential.current = undefined; jobRef.current = null; setJob(null); setTaskId(''); setNotice(''); setFile(null); setMappingDirty(false); onDirty(false); onClose?.() }

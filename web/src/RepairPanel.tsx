@@ -21,11 +21,11 @@ export default function RepairPanel({ boot }: { boot: RepairBoot }) {
     operation.current = controller
     try {
       const value = await api.read(credential.current, controller.signal)
-      if (live.current) { accept(value); if (explicit) setNotice('已读取当前修复状态。') }
-    } catch (error) { if (live.current) failure(error) }
+      if (live.current && operation.current === controller) { accept(value); if (explicit) setNotice('已读取当前修复状态。') }
+    } catch (error) { if (live.current && operation.current === controller) failure(error) }
     finally { if (operation.current === controller) operation.current = null }
   }
-  useEffect(() => { live.current = true; void beginRepairSession(api, boot).then(value => { credential.current = value; if (live.current) { setReady(true); setNotice('修复入口已确认，请先读取影响范围。'); void read(false) } }).catch(error => { if (live.current) failure(error) }); return () => { live.current = false; operation.current?.abort() } }, [api, boot])
+  useEffect(() => { live.current = true; void beginRepairSession(api, boot).then(value => { if (live.current) { credential.current = value; setReady(true); setNotice('修复入口已确认，请先读取影响范围。'); void read(false) } }).catch(error => { if (live.current) failure(error) }); return () => { live.current = false; operation.current?.abort() } }, [api, boot])
   useEffect(() => {
     if (!ready || closed) return
     let timer: number | undefined
@@ -47,9 +47,9 @@ export default function RepairPanel({ boot }: { boot: RepairBoot }) {
   async function action(name: 'review' | 'confirm' | 'cancel' | 'exit') {
     if (!credential.current || locked.current || closed) return
     const controller = new AbortController(); operation.current?.abort(); operation.current = controller; locked.current = true; setBusy(true); setNotice('正在提交本次修复操作…')
-    try { const value = await api.act(credential.current, name, name === 'confirm' ? status?.sequence : undefined, controller.signal); if (live.current) { accept(value); setNotice('已读取修复流程的当前状态。'); if (name === 'exit') { operation.current?.abort(); credential.current = undefined; forgetRepair(); setClosed(true); setNotice('修复入口已关闭，请关闭本页。需要时可从桌面或开始菜单启动未来教室。') } } }
-    catch (error) { if (live.current) failure(error, true) }
-    finally { if (operation.current === controller) operation.current = null; locked.current = false; if (live.current) setBusy(false) }
+    try { const value = await api.act(credential.current, name, name === 'confirm' ? status?.sequence : undefined, controller.signal); if (live.current && operation.current === controller) { accept(value); setNotice('已读取修复流程的当前状态。'); if (name === 'exit') { operation.current?.abort(); credential.current = undefined; forgetRepair(); setClosed(true); setNotice('修复入口已关闭，请关闭本页。需要时可从桌面或开始菜单启动未来教室。') } } }
+    catch (error) { if (live.current && operation.current === controller) failure(error, true) }
+    finally { if (operation.current === controller) { operation.current = null; locked.current = false; if (live.current) setBusy(false) } }
   }
   const canExit = !status || ['READY', 'REVIEW_READY', 'FINISHED', 'CANCELLED', 'FAILED', 'RETAINED'].includes(status.phase)
   return <div className="app-shell"><header className="site-header"><div className="brand"><span className="brand-icon"><GraduationCap size={25} /></span><span>未来教室<small>本机修复</small></span></div><span className="workspace-label">由本机修复入口启动</span></header><main id="main-content" className="workspace"><Section title="本机重新初始化" description="此入口用于无法使用原账号时处理当前安装，仅能执行本次修复，不能进入管理后台。"><p role="status" className="notice">{notice}</p>{status && <><div className="maintenance-phase"><ShieldCheck size={24} /><strong>{labels[status.phase]}</strong></div>{status.error && <p role="alert" className="notice">{status.error}</p>}{status.cancellationRequested && status.phase !== 'CANCELLED' && <p>已请求取消，等待服务端完成清理。</p>}{status.phase === 'COMMITTING' && <p>正在执行不可取消的资料切换，请不要关闭程序或断电。</p>}{status.phase === 'FINISHED' && status.succeeded === true && <p>重新初始化已完成。退出修复后，从桌面或开始菜单启动未来教室，重新建立学校与管理员。</p>}{status.phase === 'RETAINED' && <p>本次操作保留了现场资料，请保留文件并重新启动核对，页面不会将其显示为修复成功。</p>}</>}<div className="admin-action-row"><Button type="button" variant="outline" disabled={!ready || busy || closed} onClick={() => { void read() }}><RefreshCw />读取当前状态</Button>{status?.phase === 'READY' && <Button type="button" disabled={busy || closed} onClick={() => { void action('review') }}>读取本安装的清除范围</Button>}{status?.canCancel && <Button type="button" variant="outline" disabled={busy || status.cancellationRequested || closed} onClick={() => { if (window.confirm('取消本次修复准备并等待临时资料清理？')) void action('cancel') }}>安全取消修复</Button>}<Button type="button" variant="outline" disabled={!ready || busy || closed || !canExit} onClick={() => { void action('exit') }}>结束修复入口</Button></div></Section>{status?.phase === 'REVIEW_READY' && status.scope && <Section title="确认重新初始化的范围" description="确认后将清除以下本安装资料。此入口不会恢复已有的密码或账号。"><p>已读取 {status.scope.presentTreeCount} 类当前资料目录。</p><ul>{status.scope.scope.map(line => <li key={line}>{line}</li>)}</ul><div className="maintenance-confirmations"><Toggle label="我已核对以上清除范围" value={scopeRead} onChange={setScopeRead} /><Toggle label="我理解这些资料将被清除，恢复它们需要已有的完整备份" value={deletion} onChange={setDeletion} /><Toggle label="我理解完成后必须重新建立学校与管理员" value={identity} onChange={setIdentity} /></div><Button type="button" disabled={busy || closed || !scopeRead || !deletion || !identity} onClick={() => { void action('confirm') }}>明确确认重新初始化</Button></Section>}</main></div>
