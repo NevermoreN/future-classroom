@@ -303,7 +303,7 @@ fn selected_widgets(tree: &LayoutTree, replace_outlet: bool) -> Vec<(SceneNodeKe
             walk(tree, *child, replace, out);
         }
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(tree.nodes.len());
     walk(tree, tree.root, replace_outlet, &mut out);
     out
 }

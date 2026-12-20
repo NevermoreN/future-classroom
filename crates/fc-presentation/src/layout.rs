@@ -379,7 +379,7 @@ impl<'a> Solver<'a> {
         // Canvas coordinates are relative to the parent's unpadded rectangle.
         // Frames retain their declared size even when clipped by a smaller parent.
         if self.canvas_parent(n) {
-            let mut children = Vec::new();
+            let mut children = Vec::with_capacity(n.node().children.len());
             for c in self.children(n).into_iter().filter(|c| self.active(*c)) {
                 let f = self.frame(c).expect("validated complete canvas siblings");
                 let mut child = self.layout(
