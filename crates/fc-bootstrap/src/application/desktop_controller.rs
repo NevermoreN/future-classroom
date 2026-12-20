@@ -1517,7 +1517,10 @@ impl Controller {
         match self.prepare_images(backend, &gate, pool, now) {
             Ok(true) => (),
             Ok(false) => {
-                self.renderer.hide();
+                // Image decoding is still in flight. Keep the last published
+                // pixels as a visual bridge, but leave every input surface
+                // revoked until the complete replacement scene is ready.
+                self.renderer.revoke_input_keep_pixels();
                 self.clear_content_observation(ContentViewState::PendingRender);
                 self.clear_content_capability();
                 self.probe_presented = false;
