@@ -65,7 +65,7 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
     const wake = () => { if (document.visibilityState === 'visible') { failures = 0; schedule(0) } }
     document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake)
     void poll(true)
-    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); controller.abort(); active.current?.abort() }
+    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); controller.abort(); active.current?.abort(); active.current = null }
   }, [])
   async function perform(action: (signal: AbortSignal) => Promise<void>) {
     if (busy || uncertain) return
@@ -81,6 +81,15 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
     const identity = issued(await request('commands', signal, { schemaVersion: 2, family: 'updates' }), 'updates')
     if (!info) throw new ProtocolFault()
     return { schemaVersion: 2, ...identity, expectedRevision: info.revision }
+  }
+  function reloadStatus() {
+    if (busy || uncertain || active.current) return
+    const controller = new AbortController()
+    active.current = controller
+    void load(controller.signal, true, () => active.current === controller)
+      .then(() => { if (active.current === controller) { setUncertain(false); setNotice('已重新读取当前状态，请核对后继续。') } })
+      .catch(() => { if (active.current === controller) setNotice('尚未恢复连接，安装更新时请稍候。') })
+      .finally(() => { if (active.current === controller) active.current = null })
   }
   function downloadGroup() {
     if (!exported) return
@@ -114,7 +123,7 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
   return <main id="main-content" className="software-updates"><div className="software-updates-heading"><h1>软件更新</h1><a href="#/">返回教室管理</a></div>
     <p role="status" aria-live="polite">{notice || info?.updateMessage || '正在读取更新状态…'}</p>
     <Card><CardHeader><CardTitle>当前版本与更新</CardTitle></CardHeader><CardContent><p>版本 {info?.version ?? '正在读取…'}</p><p>更新范围：{info ? info.groupId ? `自定义学校群组 ${info.groupId}` : '当前局域网（默认，无需配置）' : '正在读取…'}</p>{info && info.totalBytes > 0 && <p>下载进度 {Math.min(100, Math.floor(info.receivedBytes / info.totalBytes * 100))}%</p>}
-      <div className="update-actions"><Button disabled={disabled} onClick={() => { void perform(async signal => { await request('updates/check', signal, await command(signal)); setNotice('已发起检查，请查看更新状态。') }) }}>立即更新</Button><Button variant="outline" disabled={busy} onClick={() => { const controller = new AbortController(); void load(controller.signal, true).then(() => { setUncertain(false); setNotice('已重新读取当前状态，请核对后继续。') }).catch(() => setNotice('尚未恢复连接，安装更新时请稍候。')) }}>重新读取状态</Button></div>
+      <div className="update-actions"><Button disabled={disabled} onClick={() => { void perform(async signal => { await request('updates/check', signal, await command(signal)); setNotice('已发起检查，请查看更新状态。') }) }}>立即更新</Button><Button variant="outline" disabled={busy} onClick={reloadStatus}>重新读取状态</Button></div>
     </CardContent></Card>
     <Card><CardHeader><CardTitle>自动更新</CardTitle></CardHeader><CardContent>{draft && <form onSubmit={event => { event.preventDefault(); void perform(async signal => { await request('updates/policy', signal, { ...await command(signal), ...draft }); setNotice('更新设置已保存。') }) }}><fieldset disabled={disabled} className="update-fields">
       <label><input type="checkbox" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked, download: event.target.checked && draft.installMode !== 'notify', share: event.target.checked })} />启用内网更新（默认开启）</label>
