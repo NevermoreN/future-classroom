@@ -70,7 +70,7 @@ export default function About() {
       if (!response.ok) throw new Error('请求未确认')
       setInfo(aboutInfo(await readJson(response, controller.signal))); reload.current?.()
     } catch { if (active.current === controller) setError('更新检查尚未确认，请查看下方状态。程序重启后会自动重新连接。') }
-    finally { clearTimeout(timer); if (active.current === controller) active.current = null; setBusy(false) }
+    finally { clearTimeout(timer); if (active.current === controller) { active.current = null; setBusy(false) } }
   }
   return <main id="main-content" className="about-page"><Card className="about-card"><CardHeader><CardTitle role="heading" aria-level={1}>关于未来教室</CardTitle><CardDescription>查看本机版本与更新状态</CardDescription></CardHeader><CardContent>
     <p className="about-version">{info ? `版本 ${info.version}` : '正在读取版本…'}</p>
