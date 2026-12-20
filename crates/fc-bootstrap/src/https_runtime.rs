@@ -568,9 +568,9 @@ where
         let report = net.report();
         let quiet =
             report.active_records == 0 && report.pending_jobs == 0 && report.cleanup_pending == 0;
-        // Keep active connections responsive while avoiding a 1 kHz wakeup
-        // when the HTTPS runtime has no request or worker completion to drain.
-        std::thread::sleep(Duration::from_millis(if quiet { 10 } else { 1 }));
+        // Keep active connections responsive while reducing idle wakeups when
+        // the HTTPS runtime has no request or worker completion to drain.
+        std::thread::sleep(Duration::from_millis(if quiet { 25 } else { 1 }));
     }
     // Both Hub registries have no Busy/Owned lease, quarantine is empty, and
     // all original Net tickets/native IO returned. Native SSPI Drop/join is
