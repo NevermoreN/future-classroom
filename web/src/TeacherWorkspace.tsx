@@ -51,18 +51,52 @@ export default function TeacherWorkspace({ session, onLogout, onRefresh, onRevok
   const [api] = useState(() => new VoiceHttpApi(trustedApiBase(import.meta.env.BASE_URL, window.location.href)))
   const [voice, setVoice] = useState<VoiceState>(emptyVoice), voiceOwner = useRef<VoiceController | undefined>(undefined)
   const [recording, setRecording] = useState<RecorderState>({ phase: 'idle', recordingId: null, elapsedMillis: 0, cancelGesture: false }), recorder = useRef<RecorderController | undefined>(undefined)
+  const voiceVisibility = useRef<(() => void) | undefined>(undefined)
   const owner = useRef<ContentController | undefined>(undefined), revoke = useRef(onRevoked)
   revoke.current = onRevoked
   useEffect(() => {
     const controller = new ContentController(api, session.csrf, setState, () => revoke.current()); owner.current = controller
-    const materialController = new MaterialController(api, session.csrf, setMaterials, () => revoke.current()); materialOwner.current = materialController
-    const voiceController = new VoiceController(api, session.csrf, setVoice, () => revoke.current(), () => recorder.current?.cancel()); voiceOwner.current = voiceController
-    const recorderController = new RecorderController({ onState: next => { setRecording(next); if (next.phase === 'idle') queueMicrotask(() => { if (voiceController.snapshot().phase === 'recording') voiceController.cancelUnsent('本次未发送录音已取消并释放麦克风。') }) }, onWav: result => { void voiceController.recorded(result) }, onError: error => voiceController.cancelUnsent(error.message) }); recorder.current = recorderController
-    const visibility = () => voiceController.setVisible(document.visibilityState === 'visible'); document.addEventListener('visibilitychange', visibility); visibility()
-    const beforeUnload = (event: BeforeUnloadEvent) => { if (controller.hasRiskyDraft() || materialController.hasRiskyDraft() || voiceController.hasRiskyDraft()) { event.preventDefault(); event.returnValue = '' } }
+    const beforeUnload = (event: BeforeUnloadEvent) => { if (controller.hasRiskyDraft() || materialOwner.current?.hasRiskyDraft() || voiceOwner.current?.hasRiskyDraft()) { event.preventDefault(); event.returnValue = '' } }
     window.addEventListener('beforeunload', beforeUnload)
-    return () => { window.removeEventListener('beforeunload', beforeUnload); document.removeEventListener('visibilitychange', visibility); voiceController.dispose(); recorderController.dispose(); controller.dispose(); materialController.dispose(); owner.current = undefined; materialOwner.current = undefined; voiceOwner.current = undefined; recorder.current = undefined }
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload)
+      voiceVisibility.current?.()
+      voiceVisibility.current = undefined
+      recorder.current?.dispose()
+      voiceOwner.current?.dispose()
+      materialOwner.current?.dispose()
+      controller.dispose()
+      owner.current = undefined
+      materialOwner.current = undefined
+      voiceOwner.current = undefined
+      recorder.current = undefined
+    }
   }, [api, session.csrf])
+  function ensureMaterials() {
+    if (!materialOwner.current) materialOwner.current = new MaterialController(api, session.csrf, setMaterials, () => revoke.current())
+    return materialOwner.current
+  }
+  function ensureVoice() {
+    if (voiceOwner.current && recorder.current) return voiceOwner.current
+    const voiceController = new VoiceController(api, session.csrf, setVoice, () => revoke.current(), () => recorder.current?.cancel())
+    const recorderController = new RecorderController({
+      onState: next => {
+        setRecording(next)
+        if (next.phase === 'idle') queueMicrotask(() => {
+          if (voiceController.snapshot().phase === 'recording') voiceController.cancelUnsent('本次未发送录音已取消并释放麦克风。')
+        })
+      },
+      onWav: result => { void voiceController.recorded(result) },
+      onError: error => voiceController.cancelUnsent(error.message),
+    })
+    voiceOwner.current = voiceController
+    recorder.current = recorderController
+    const visibility = () => voiceController.setVisible(document.visibilityState === 'visible')
+    document.addEventListener('visibilitychange', visibility)
+    voiceVisibility.current = () => document.removeEventListener('visibilitychange', visibility)
+    visibility()
+    return voiceController
+  }
   const [adminDirty, setAdminDirty] = useState(false)
   const canManage = session.principal.role !== 'USER'
   function consent() { return !(adminDirty || owner.current?.hasRiskyDraft() || materialOwner.current?.hasRiskyDraft() || voiceOwner.current?.hasRiskyDraft()) || window.confirm('本页有未保存草稿或结果尚未确认的命令。离开会丢弃本页内存信息，不会撤销已经提交的命令，也不会自动保存。确认离开？') }
@@ -80,8 +114,8 @@ export default function TeacherWorkspace({ session, onLogout, onRefresh, onRevok
   }
   function open(kind: ContentKind) { if (!canManage || !consent()) return; materialOwner.current?.leave(true); voiceOwner.current?.leave(true); setAdminDirty(false); setPage(kind); void owner.current?.loadScopes(kind, 0, true) }
   function home() { if (consent()) { owner.current?.leave(true); materialOwner.current?.leave(true); voiceOwner.current?.leave(true); setAdminDirty(false); window.history.replaceState(null, '', window.location.pathname + window.location.search); setPage('HOME') } }
-  function openMaterials() { if (!canManage || !consent()) return; owner.current?.leave(true); voiceOwner.current?.leave(true); setAdminDirty(false); setPage('MATERIALS'); void materialOwner.current?.loadScopes(0, true) }
-  function openVoice() { if (!canManage || !consent()) return; owner.current?.leave(true); materialOwner.current?.leave(true); setAdminDirty(false); setPage('VOICE'); void voiceOwner.current?.open() }
+  function openMaterials() { if (!canManage || !consent()) return; const controller = ensureMaterials(); owner.current?.leave(true); voiceOwner.current?.leave(true); setAdminDirty(false); setPage('MATERIALS'); void controller.loadScopes(0, true) }
+  function openVoice() { if (!canManage || !consent()) return; const controller = ensureVoice(); owner.current?.leave(true); materialOwner.current?.leave(true); setAdminDirty(false); setPage('VOICE'); void controller.open() }
   function select(item: ScopeItem) { if (consent()) void owner.current?.select(item, true) }
   function reload(offset = 0) { if (page !== 'HOME' && page !== 'MATERIALS' && page !== 'VOICE' && page !== 'ADMIN' && consent()) void owner.current?.loadScopes(page, offset, true) }
   const scopes = state.page
