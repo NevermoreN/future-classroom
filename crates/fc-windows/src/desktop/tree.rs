@@ -30,6 +30,7 @@ pub(super) struct TreeRenderer {
 }
 struct Group {
     node: usize,
+    node_indices: Vec<usize>,
     input: InputStrip,
     dirty: Option<RECT>,
     scratch_targets: Vec<HitTarget>,
@@ -813,11 +814,12 @@ fn aggregate_inputs(t: &mut TreeRenderer, cards: &[Card]) {
         let mut targets = std::mem::take(&mut group.scratch_targets);
         targets.clear();
         let origin = group.input.surface.rect;
-        for (i, node) in t.tree.nodes.iter().enumerate() {
+        for &i in &group.node_indices {
+            let node = &t.tree.nodes[i];
             let Some(card_index) = node.card_index else {
                 continue;
             };
-            if !descendant(&t.tree, i, group.node) || node.effective_opacity == 0. {
+            if node.effective_opacity == 0. {
                 continue;
             }
             let Some(input) = &cards[card_index].input else {
@@ -990,6 +992,12 @@ pub(super) fn present(
             }
             groups.push(Group {
                 node,
+                node_indices: source
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, _)| descendant(source, index, node).then_some(index))
+                    .collect(),
                 input,
                 dirty: None,
                 scratch_targets: Vec::with_capacity(4),
@@ -1144,7 +1152,7 @@ pub(super) fn present(
                     .position(|t| t.action == action)
             }));
         }
-        let mut patches = Vec::new();
+        let mut patches = Vec::with_capacity(t.card_count);
         let mut updated = false;
         for (index, card) in renderer.cards.iter_mut().enumerate() {
             refresh_hover(card);
