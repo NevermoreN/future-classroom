@@ -113,8 +113,10 @@ export function PublicCalendarSettings({ csrf, dirty, updated }: { csrf: string;
       setValue(null)
       setNotice(error instanceof ApiError && error.status === 403 ? '请在教室电脑通过托盘打开本机设置，下载和采用公共日历。' : action ? '操作结果待确认。请先读取当前状态，再决定是否重试。' : '暂时无法读取公开日历状态。')
     } finally {
-      if (running.current === controller) running.current = null
-      if (!controller.signal.aborted) setBusy(false)
+      if (running.current === controller) {
+        running.current = null
+        setBusy(false)
+      }
     }
   }
   const result = value?.data, candidate = result?.candidate
