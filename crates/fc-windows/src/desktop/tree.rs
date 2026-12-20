@@ -1861,6 +1861,37 @@ mod tests {
         );
         assert_eq!(renderer.last_metrics().drawn_frames, drawn);
     }
+
+    #[test]
+    fn tree_input_layers_restore_after_pixel_preserving_revoke() {
+        let _serial = crate::NATIVE_TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let (_publisher, gate) = authority();
+        let scene = sample();
+        let mut renderer = DesktopRenderer::new().unwrap();
+        assert_eq!(
+            renderer
+                .present(&scene, now(), &guard(&gate, scene.generation))
+                .unwrap(),
+            PresentOutcome::Published
+        );
+        let input_regions = renderer.last_metrics().input_regions;
+        let uploaded = renderer.last_metrics().uploaded_frames;
+        assert!(input_regions > 0);
+
+        renderer.revoke_input_keep_pixels();
+        assert_eq!(renderer.last_metrics().input_regions, 0);
+        assert_eq!(
+            renderer
+                .present(&scene, now(), &guard(&gate, scene.generation))
+                .unwrap(),
+            PresentOutcome::Unchanged
+        );
+        assert_eq!(renderer.last_metrics().input_regions, input_regions);
+        assert_eq!(renderer.last_metrics().uploaded_frames, uploaded);
+    }
+
     #[test]
     fn lesson_transition_keeps_only_fixed_public_windows_and_revokes_old_input() {
         let _serial = crate::NATIVE_TEST_SERIAL
