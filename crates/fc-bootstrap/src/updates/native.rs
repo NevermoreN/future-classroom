@@ -1336,12 +1336,19 @@ impl Native {
         let mut shareable = Vec::new();
         let own_version = ReleaseVersion::parse(env!("CARGO_PKG_VERSION")).map_err(err)?;
         let newer_release = catalog.targets.iter().any(|target| {
-            target
-                .custom()
-                .and_then(|custom| custom.get("version"))
-                .and_then(|v| v.as_str())
-                .and_then(|v| ReleaseVersion::parse(v).ok())
-                .is_some_and(|version| version > own_version)
+            let Some(custom) = target.custom() else {
+                return false;
+            };
+            // The catalog may contain other channels and architectures. They
+            // must not suppress recovery of this machine's same-version
+            // universal source for older coordinators.
+            custom.get("channel").and_then(|v| v.as_str()) == Some(state.policy.channel.as_str())
+                && custom.get("architecture").and_then(|v| v.as_str()) == Some("x86")
+                && custom
+                    .get("version")
+                    .and_then(|v| v.as_str())
+                    .and_then(|v| ReleaseVersion::parse(v).ok())
+                    .is_some_and(|version| version > own_version)
         });
         if state.policy.share {
             for legacy in catalog
