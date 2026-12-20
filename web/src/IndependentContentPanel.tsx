@@ -50,25 +50,25 @@ export default function IndependentContentPanel({ session, onRevoked, onDirty }:
     const controller = new AbortController(); operation.current?.abort(); operation.current = controller; locked.current = true; setBusy(true); setNotice('')
     try {
       const next = scope === 'public' ? (await admin.read('layout', controller.signal)).data : (await api.profile(key, controller.signal)).data.layout
-      if (live.current) { selection.current++; setLayout(next); setLayoutScope(scope === 'public' ? { scope } : { scope, key: { ...key } }); setSlot(null); setDocument(null); imageUrls.current.forEach(url => URL.revokeObjectURL(url)); imageUrls.current.clear(); setImagePages([]); setDirty(false); onDirty(false); setUncertain(false) }
-    } catch (error) { if (live.current) failed(error, false) }
-    finally { locked.current = false; if (live.current) setBusy(false) }
+      if (live.current && operation.current === controller) { selection.current++; setLayout(next); setLayoutScope(scope === 'public' ? { scope } : { scope, key: { ...key } }); setSlot(null); setDocument(null); imageUrls.current.forEach(url => URL.revokeObjectURL(url)); imageUrls.current.clear(); setImagePages([]); setDirty(false); onDirty(false); setUncertain(false) }
+    } catch (error) { if (live.current && operation.current === controller) failed(error, false) }
+    finally { if (operation.current === controller) { operation.current = null; locked.current = false; if (live.current) setBusy(false) } }
   }
   async function load(target: ContentSlot) {
     if (imageBatch.current && slot?.nodeId !== target.nodeId) { setNotice('请先取消当前图片上传批次，再切换节点。'); return }
     if (locked.current || !consent()) return
     const controller = new AbortController(); operation.current?.abort(); operation.current = controller; locked.current = true; setBusy(true); setNotice('')
-    try { const result = await api.readSlotContent(target, controller.signal); if (live.current) { selection.current++; setSlot(target); setDocument(result); resetImages(result.data); setDraft(result.data.text ?? ''); setDirty(false); onDirty(false); setUncertain(false); setPreviewPage(result.data.currentPage) } }
-    catch (error) { if (live.current) failed(error, false) }
-    finally { locked.current = false; if (live.current) setBusy(false) }
+    try { const result = await api.readSlotContent(target, controller.signal); if (live.current && operation.current === controller) { selection.current++; setSlot(target); setDocument(result); resetImages(result.data); setDraft(result.data.text ?? ''); setDirty(false); onDirty(false); setUncertain(false); setPreviewPage(result.data.currentPage) } }
+    catch (error) { if (live.current && operation.current === controller) failed(error, false) }
+    finally { if (operation.current === controller) { operation.current = null; locked.current = false; if (live.current) setBusy(false) } }
   }
   async function save(change: ContentChange) {
     if (locked.current || !slot || !document || uncertain) return
     try { if (change.action === 'publishText') validateIndependentText(change.candidate.text) } catch (error) { failed(error, false); return }
     const controller = new AbortController(); operation.current = controller; locked.current = true; setBusy(true); setNotice('')
-    try { const result = await api.writeContent(slot, document.revision, change, session.csrf, controller.signal); if (live.current) { setDocument(result); resetImages(result.data); setDraft(result.data.text ?? ''); setDirty(false); onDirty(false); setPreviewPage(result.data.currentPage); setNotice('内容已保存。') } }
-    catch (error) { if (live.current) failed(error, true) }
-    finally { locked.current = false; if (live.current) setBusy(false) }
+    try { const result = await api.writeContent(slot, document.revision, change, session.csrf, controller.signal); if (live.current && operation.current === controller) { setDocument(result); resetImages(result.data); setDraft(result.data.text ?? ''); setDirty(false); onDirty(false); setPreviewPage(result.data.currentPage); setNotice('内容已保存。') } }
+    catch (error) { if (live.current && operation.current === controller) failed(error, true) }
+    finally { if (operation.current === controller) { operation.current = null; locked.current = false; if (live.current) setBusy(false) } }
   }
   async function importTxt(file: File) {
     if (busy || !document || document.data.kind !== 'text') return
@@ -100,19 +100,22 @@ export default function IndependentContentPanel({ session, onRevoked, onDirty }:
       let batch: ImageUploadBatch | null = null
       if (additions.length) {
         batch = await api.createImageBatch(slot, document.revision, additions.map(page => page.file), session.csrf, owner.signal)
-        imageBatch.current = { slot, batch }; if (live.current) setImageBatchId(batch.batchId)
+        if (operation.current !== owner || owner.signal.aborted) return
+        imageBatch.current = { slot, batch }; if (live.current && operation.current === owner) setImageBatchId(batch.batchId)
         for (let index = 0; index < additions.length; index++) {
-          if (live.current) setNotice(`正在上传第 ${index + 1} / ${additions.length} 张图片…`)
+          if (operation.current !== owner || owner.signal.aborted) return
+          if (live.current && operation.current === owner) setNotice(`正在上传第 ${index + 1} / ${additions.length} 张图片…`)
           await api.uploadImage(slot, batch.batchId, batch.uploads[index]!.id, additions[index]!.file, session.csrf, owner.signal)
         }
       }
+      if (operation.current !== owner || owner.signal.aborted) return
       let nextUpload = 0
       const pages: ImagePageInput[] = imagePages.map(page => page.source === 'existing' ? { source: 'existing', mediaVersionId: page.image.mediaVersionId } : { source: 'upload', uploadId: batch!.uploads[nextUpload++]!.id })
-      if (live.current) setNotice('图片已上传，正在校验并发布完整页序…')
+      if (live.current && operation.current === owner) setNotice('图片已上传，正在校验并发布完整页序…')
       const result = await api.writeContent(slot, document.revision, { action: 'publishImages', candidate: { batchId: batch?.batchId ?? null, pages } }, session.csrf, owner.signal)
-      imageBatch.current = null
-      if (live.current) { setImageBatchId(null); setDocument(result); resetImages(result.data); setPreviewPage(result.data.currentPage); setDirty(false); onDirty(false); setNotice('图片及页序已保存。') }
-    } catch (error) { if (live.current) { failed(error, true); if (imageBatch.current) { setUncertain(true); setNotice('图片批次尚未完成确认。可先重新读取内容核对，或取消上传并释放暂存文件；不会自动重复发布。') } } }
+      if (operation.current === owner) imageBatch.current = null
+      if (live.current && operation.current === owner) { setImageBatchId(null); setDocument(result); resetImages(result.data); setPreviewPage(result.data.currentPage); setDirty(false); onDirty(false); setNotice('图片及页序已保存。') }
+    } catch (error) { if (live.current && operation.current === owner) { failed(error, true); if (imageBatch.current) { setUncertain(true); setNotice('图片批次尚未完成确认。可先重新读取内容核对，或取消上传并释放暂存文件；不会自动重复发布。') } } }
     finally { if (operation.current === owner) { locked.current = false; if (live.current) { setBusy(false); setImageUploading(false) } } }
   }
   async function cancelImages() {
@@ -120,8 +123,8 @@ export default function IndependentContentPanel({ session, onRevoked, onDirty }:
     operation.current?.abort()
     if (!active) { locked.current = false; setBusy(false); setImageUploading(false); setUncertain(true); setNotice('已停止等待图片上传。若批次申请已经送达，服务端会清理未完成的暂存；请重新读取核对。'); return }
     const owner = new AbortController(); operation.current = owner; locked.current = true; setBusy(true); setNotice('正在取消并清理图片暂存…')
-    try { await api.cancelImageBatch(active.slot, active.batch.batchId, session.csrf, owner.signal); imageBatch.current = null; if (live.current) { setImageBatchId(null); setUncertain(true); setNotice('服务端已确认取消并清理图片批次，请重新读取节点内容核对。') } }
-    catch (error) { if (live.current) { failed(error, false); setUncertain(true); setNotice('尚未确认图片批次清理，请保留本页并稍后再次取消或重新读取；不会声称已释放暂存。') } }
+    try { await api.cancelImageBatch(active.slot, active.batch.batchId, session.csrf, owner.signal); imageBatch.current = null; if (live.current && operation.current === owner) { setImageBatchId(null); setUncertain(true); setNotice('服务端已确认取消并清理图片批次，请重新读取节点内容核对。') } }
+    catch (error) { if (live.current && operation.current === owner) { failed(error, false); setUncertain(true); setNotice('尚未确认图片批次清理，请保留本页并稍后再次取消或重新读取；不会声称已释放暂存。') } }
     finally { if (operation.current === owner) { locked.current = false; if (live.current) { setBusy(false); setImageUploading(false) } } }
   }
   const nodes = layout?.nodes.filter(n => n.kind === 'widget' && (n.widget === 'subject_text' || n.widget === 'subject_image')) ?? [], content = document?.data, image = imagePages[previewPage]
