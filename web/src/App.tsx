@@ -1,26 +1,44 @@
-import AccountSecurityPanel, { TransferOutcomePanel } from './AccountSecurityPanel'
-import RecoveryCodeNotice from './RecoveryCodeNotice'
-import ForgotPasswordPanel from './ForgotPasswordPanel'
-import RepairPanel from './RepairPanel'
 import { repairBootstrap } from './api/repair-client'
-import MaintenancePanel from './MaintenancePanel'
 import { loadMaintenance } from './api/maintenance-client'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ArrowRight, BookOpen, Check, ChevronRight, CircleAlert, FolderOpen, GraduationCap, LoaderCircle, LockKeyhole, MonitorUp, Radio, RefreshCw, Smartphone, Sparkles, UserRound } from './components/icons'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { HttpApi, trustedApiBase } from './api/client'
 import { SessionController, type ViewState } from './api/controller'
-import TeacherWorkspace from './TeacherWorkspace'
-import QuickConnect from './QuickConnect'
-import About from './About'
-import SoftwareUpdates from './SoftwareUpdates'
-import ClassroomHome from './ClassroomHome'
-import Tutorial from './Tutorial'
-import CreatorAccounts from './CreatorAccounts'
 import { installHelpEvent } from './pwa-install'
 import { isPwaInstalled } from './PwaInstallPrompt'
+import { hasTransferTicket, transferTicketEvent } from './api/transfer-ticket'
+
+// Keep the public classroom/PWA entry small. Management, maintenance and tutorial
+// code is loaded only after a user opens the corresponding page or control.
+const AccountSecurityPanel = lazy(() => import('./AccountSecurityPanel'))
+const TransferOutcomePanel = lazy(async () => ({ default: (await import('./AccountSecurityPanel')).TransferOutcomePanel }))
+const RecoveryCodeNotice = lazy(() => import('./RecoveryCodeNotice'))
+const ForgotPasswordPanel = lazy(() => import('./ForgotPasswordPanel'))
+const RepairPanel = lazy(() => import('./RepairPanel'))
+const MaintenancePanel = lazy(() => import('./MaintenancePanel'))
+const TeacherWorkspace = lazy(() => import('./TeacherWorkspace'))
+const QuickConnect = lazy(() => import('./QuickConnect'))
+const About = lazy(() => import('./About'))
+const SoftwareUpdates = lazy(() => import('./SoftwareUpdates'))
+const ClassroomHome = lazy(() => import('./ClassroomHome'))
+const Tutorial = lazy(() => import('./Tutorial'))
+const CreatorAccounts = lazy(() => import('./CreatorAccounts'))
+
+function AsyncBoundary({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<div className="state-panel" role="status"><LoaderCircle className="spinner" size={28} /><h2>正在加载页面</h2><p>请稍候。</p></div>}>{children}</Suspense>
+}
+function TransferOutcomeGate({ session }: { session: import('./api/protocol').Session }) {
+  const [available, setAvailable] = useState(hasTransferTicket)
+  useEffect(() => {
+    const update = () => setAvailable(hasTransferTicket())
+    window.addEventListener(transferTicketEvent, update)
+    return () => window.removeEventListener(transferTicketEvent, update)
+  }, [])
+  return available ? <AsyncBoundary><TransferOutcomePanel session={session} /></AsyncBoundary> : null
+}
 function Brand() { return <a className="brand" href={import.meta.env.BASE_URL} aria-label="未来教室首页"><span className="brand-icon"><GraduationCap size={25} strokeWidth={1.8} /></span><span>未来教室<small>TEACHER WORKSPACE</small></span></a> }
 function LoginForm({ enabled, onSubmit }: { enabled: boolean; onSubmit: (form: { loginName: string; password: string }) => void }) {
   const [loginName, setLoginName] = useState(''), [password, setPassword] = useState('')
@@ -85,15 +103,16 @@ export default function App() {
     window.addEventListener('appinstalled', didInstall)
     return () => { window.removeEventListener('hashchange', changed); media.removeEventListener('change', installationChanged); window.removeEventListener('appinstalled', didInstall) }
   }, [])
-  if (route === '#/connect') return <QuickConnect />
-  if (route === '#/about') return <About />
+  if (route === '#/connect') return <AsyncBoundary><QuickConnect /></AsyncBoundary>
+  if (route === '#/about') return <AsyncBoundary><About /></AsyncBoundary>
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname)
   if (route === '#/updates' && !loopback) return <main className="software-updates"><h1>软件更新</h1><p>请在教室电脑上右键未来教室图标，打开设置后管理软件更新。</p><a href="#/rooms">返回班级首页</a></main>
-  if (route === '#/rooms' || !loopback && ['', '#', '#/'].includes(route)) return <ClassroomHome installed={installed} onInstallHelp={() => window.dispatchEvent(new Event(installHelpEvent))} />
-  return <>{route === '#/classroom' && <nav className="pwa-help" aria-label="班级切换"><a href="#/rooms">← 返回班级列表</a></nav>}<ManagementApp updates={route === '#/updates'} localControl={loopback} /></>
+  if (route === '#/rooms' || !loopback && ['', '#', '#/'].includes(route)) return <AsyncBoundary><ClassroomHome installed={installed} onInstallHelp={() => window.dispatchEvent(new Event(installHelpEvent))} /></AsyncBoundary>
+  return <AsyncBoundary><>{route === '#/classroom' && <nav className="pwa-help" aria-label="班级切换"><a href="#/rooms">← 返回班级列表</a></nav>}<ManagementApp updates={route === '#/updates'} localControl={loopback} /></></AsyncBoundary>
 }
 function ManagementApp({ updates, localControl }: { updates: boolean; localControl: boolean }) {
   const tutorial = useRef<HTMLDialogElement>(null)
+  const [tutorialOpen, setTutorialOpen] = useState(false)
   const [forgot, setForgot] = useState(false)
   const [repair] = useState(repairBootstrap)
   const [resumeMaintenance, setResumeMaintenance] = useState(() => !!loadMaintenance())
@@ -113,9 +132,9 @@ function ManagementApp({ updates, localControl }: { updates: boolean; localContr
   const connected = ['anonymous', 'setup', 'setting-up', 'logging-in', 'authenticated', 'logging-out', 'logout-unknown'].includes(view.phase)
   if (updates && view.phase === 'authenticated' && !view.session.mustChangePassword && !view.session.recoveryCode && !view.passwordChange) return <SoftwareUpdates session={view.session} onRevoked={() => controller.current?.invalidate()} />
   return <div className={view.phase === 'authenticated' ? 'app-shell authenticated-shell' : 'app-shell'}><div className="sr-only" role="status" aria-live="polite">{view.phase === 'authenticated' ? '白板已确认登录，管理页面已就绪。' : view.phase === 'logout-unknown' ? '注销结果尚未确认，需要主动核对白板会话。' : ''}</div><a className="skip-link" href="#main-content">跳到主要内容</a>
-    <header className="site-header social-header">{view.phase === 'authenticated' ? <div className="teacher-brand"><BookOpen size={30} /><strong>{view.session.principal.role === 'GLOBAL_ADMIN' ? '全局主管理员' : view.session.principal.role === 'TEACHER_ADMIN' ? '教师管理员' : '普通用户'} · {view.session.principal.displayName}</strong></div> : <Brand />}<CreatorAccounts /><div className="header-right"><Button type="button" variant="outline" size="sm" aria-haspopup="dialog" onClick={() => tutorial.current?.showModal()}>使用教程</Button><span className={`connection-status ${connected ? 'connected' : ''}`}><span />{connected ? '白板连接已核验' : busy ? '正在检查连接' : '连接待核验'}</span>{view.phase === 'authenticated' ? <span className="teacher-identity"><UserRound size={20} />{view.session.principal.displayName}</span> : <span className="workspace-label">教室管理</span>}</div></header>
-    <dialog ref={tutorial} className="tutorial-dialog" aria-labelledby="tutorial-title"><div className="tutorial-dialog-heading"><h2 id="tutorial-title">使用教程</h2><Button type="button" variant="ghost" size="sm" onClick={() => tutorial.current?.close()}>关闭</Button></div><div className="tutorial-dialog-content"><Tutorial /></div></dialog>
-    {view.phase === 'authenticated' && <TransferOutcomePanel session={view.session} />}
+    <header className="site-header social-header">{view.phase === 'authenticated' ? <div className="teacher-brand"><BookOpen size={30} /><strong>{view.session.principal.role === 'GLOBAL_ADMIN' ? '全局主管理员' : view.session.principal.role === 'TEACHER_ADMIN' ? '教师管理员' : '普通用户'} · {view.session.principal.displayName}</strong></div> : <Brand />}<CreatorAccounts /><div className="header-right"><Button type="button" variant="outline" size="sm" aria-haspopup="dialog" onClick={() => { setTutorialOpen(true); tutorial.current?.showModal() }}>使用教程</Button><span className={`connection-status ${connected ? 'connected' : ''}`}><span />{connected ? '白板连接已核验' : busy ? '正在检查连接' : '连接待核验'}</span>{view.phase === 'authenticated' ? <span className="teacher-identity"><UserRound size={20} />{view.session.principal.displayName}</span> : <span className="workspace-label">教室管理</span>}</div></header>
+    <dialog ref={tutorial} className="tutorial-dialog" aria-labelledby="tutorial-title" onClose={() => setTutorialOpen(false)}><div className="tutorial-dialog-heading"><h2 id="tutorial-title">使用教程</h2><Button type="button" variant="ghost" size="sm" onClick={() => tutorial.current?.close()}>关闭</Button></div><div className="tutorial-dialog-content">{tutorialOpen && <Tutorial />}</div></dialog>
+    {view.phase === 'authenticated' && <TransferOutcomeGate session={view.session} />}
     {localControl && view.phase === 'authenticated' && view.session.principal.role === 'GLOBAL_ADMIN' && <nav className="pwa-help" aria-label="软件维护"><a href="#/updates">软件更新</a></nav>}
     {view.phase === 'authenticated' && view.notice && <p className="notice" role="status">{view.notice}</p>}
     {view.phase === 'authenticated' ? view.session.recoveryCode ? <main className="workspace"><RecoveryCodeNotice code={view.session.recoveryCode} onDone={() => controller.current?.acknowledgeRecoveryCode()} /></main> : view.session.mustChangePassword || view.passwordChange ? <>{!view.session.mustChangePassword && <AccountSecurityPanel session={view.session} onRevoked={() => controller.current?.invalidate()} />}<PasswordForm required={!!view.session.mustChangePassword} busy={!!view.passwordBusy} notice={view.passwordNotice} onSubmit={form => { void controller.current?.changePassword(form) }} onCancel={() => controller.current?.cancelPasswordChange()} onLogout={() => { void controller.current?.logout() }} /></> : <TeacherWorkspace onPasswordChange={() => controller.current?.showPasswordChange()} session={view.session} onLogout={allDevices => { void controller.current?.logout(allDevices) }} onRefresh={() => { void controller.current?.connect() }} onRevoked={() => controller.current?.invalidate()} /> : <main id="main-content" className="pairing-layout">

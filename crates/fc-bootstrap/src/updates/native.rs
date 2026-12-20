@@ -58,6 +58,11 @@ struct Candidate {
     metadata: OwnedMetadata,
     ready: bool,
 }
+#[derive(Clone, Copy)]
+struct ShareValidation {
+    length: u64,
+    claims_sha256: [u8; 32],
+}
 pub(super) struct Native {
     root: PathBuf,
     cache: UpdateCache,
@@ -78,6 +83,7 @@ pub(super) struct Native {
     validated_stage: Option<[u8; 16]>,
     firewall: Option<(bool, String)>,
     stages: BTreeMap<PathBuf, update_cache::ExternalReservation>,
+    share_validation: BTreeMap<[u8; 32], ShareValidation>,
 }
 fn random<const N: usize>() -> Result<[u8; N], String> {
     let mut bytes = [0; N];
@@ -247,6 +253,7 @@ impl UpdateControl {
                 validated_stage: None,
                 firewall: None,
                 stages: BTreeMap::new(),
+                share_validation: BTreeMap::new(),
             })),
             network: NetworkControl::new(),
         })
@@ -852,7 +859,12 @@ impl Native {
         while let Some(event) = control.network.take_event() {
             match event {
                 NetworkEvent::Metadata { peer, metadata } => {
-                    self.catalog(control, backend, metadata, Some(peer), cancelled)?
+                    if let Err(error) =
+                        self.catalog(control, backend, metadata, Some(peer), cancelled)
+                    {
+                        control.network.metadata_failed(peer);
+                        return Err(error);
+                    }
                 }
                 NetworkEvent::Downloaded { target } => {
                     if let Some(seed) = self
@@ -1329,12 +1341,12 @@ impl Native {
             if cancelled() {
                 return Err("更新任务已取消。".into());
             }
-            let claims = ReleaseClaims::from_verified_custom(
-                &serde_json::to_vec(target.custom().ok_or("更新声明缺失。")?).map_err(err)?,
-                target.sha256(),
-                target.length(),
-            )
-            .map_err(err)?;
+            let custom =
+                serde_json::to_vec(target.custom().ok_or("更新声明缺失。")?).map_err(err)?;
+            let claims_sha256 = fc_security::sha256(&custom);
+            let claims =
+                ReleaseClaims::from_verified_custom(&custom, target.sha256(), target.length())
+                    .map_err(err)?;
             let cached = VerifiedTarget {
                 sha256: target.sha256(),
                 length: target.length(),
@@ -1373,32 +1385,52 @@ impl Native {
             {
                 match self.cache.acquire_cancellable(cached, cancelled) {
                     Ok(mut blob) => {
-                        let reservation = self.cache.reserve_external(MAX_IMPORT).map_err(err)?;
-                        let stage = self
-                            .root
-                            .join("staging")
-                            .join(format!("share-{}", hex(&random::<16>()?)));
-                        fs::create_dir(&stage).map_err(err)?;
-                        self.stages.insert(stage.clone(), reservation);
-                        let valid: Result<(), String> = (|| {
-                            packages::extract_install_sources_cancellable(
-                                &mut blob, &stage, cancelled,
-                            )
-                            .map_err(err)?;
-                            let facts =
-                                installer_lifecycle::inspect_update_sources(&stage).map_err(err)?;
-                            if claims.allowed_predecessors.contains(&facts.predecessor)
-                                && ReleaseVersion::parse(&facts.version).map_err(err)?
-                                    == claims.version
-                            {
-                                Ok(())
-                            } else {
-                                Err("更新源与签名声明不一致。".into())
+                        let reusable =
+                            self.share_validation
+                                .get(&cached.sha256)
+                                .is_some_and(|entry| {
+                                    entry.length == cached.length
+                                        && entry.claims_sha256 == claims_sha256
+                                });
+                        if !reusable {
+                            let reservation =
+                                self.cache.reserve_external(MAX_IMPORT).map_err(err)?;
+                            let stage = self
+                                .root
+                                .join("staging")
+                                .join(format!("share-{}", hex(&random::<16>()?)));
+                            fs::create_dir(&stage).map_err(err)?;
+                            self.stages.insert(stage.clone(), reservation);
+                            let valid: Result<(), String> = (|| {
+                                packages::extract_install_sources_cancellable(
+                                    &mut blob, &stage, cancelled,
+                                )
+                                .map_err(err)?;
+                                let facts = installer_lifecycle::inspect_update_sources(&stage)
+                                    .map_err(err)?;
+                                if claims.allowed_predecessors.contains(&facts.predecessor)
+                                    && ReleaseVersion::parse(&facts.version).map_err(err)?
+                                        == claims.version
+                                {
+                                    Ok(())
+                                } else {
+                                    Err("更新源与签名声明不一致。".into())
+                                }
+                            })();
+                            fs::remove_dir_all(&stage).map_err(err)?;
+                            self.stages.remove(&stage);
+                            valid?;
+                            if self.share_validation.len() >= 256 {
+                                self.share_validation.clear();
                             }
-                        })();
-                        fs::remove_dir_all(&stage).map_err(err)?;
-                        self.stages.remove(&stage);
-                        valid?;
+                            self.share_validation.insert(
+                                cached.sha256,
+                                ShareValidation {
+                                    length: cached.length,
+                                    claims_sha256,
+                                },
+                            );
+                        }
                         shareable.push(cached);
                     }
                     Err(update_cache::CacheError::NotReady) => (),

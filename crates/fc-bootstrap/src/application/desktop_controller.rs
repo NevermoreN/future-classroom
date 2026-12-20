@@ -1384,7 +1384,9 @@ impl Controller {
             && !hints.contains(HostHints::DISPLAY_CHANGED)
             && !hints.contains(HostHints::TIME_CHANGED)
         {
-            self.hide();
+            // The previous scene was invalidated before this retry window.
+            // Delay another replacement attempt without claiming that the old
+            // pixels remain visible.
             return Ok(());
         }
         let target = self

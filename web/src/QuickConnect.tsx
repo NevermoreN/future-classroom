@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -53,33 +53,45 @@ export function ConnectionDetails({ info }: { info: ConnectionInfo }) {
 }
 
 export default function QuickConnect() {
-  const [info, setInfo] = useState<ConnectionInfo | null>(null), [error, setError] = useState(''), [refresh, setRefresh] = useState(0)
+  const [info, setInfo] = useState<ConnectionInfo | null>(null), [error, setError] = useState('')
+  const reload = useRef<(() => void) | null>(null)
   useEffect(() => {
-    const update = () => { if (document.visibilityState === 'visible') setRefresh(value => value + 1) }
-    const timer = window.setInterval(update, 5000)
-    document.addEventListener('visibilitychange', update)
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', update) }
-  }, [])
-  useEffect(() => {
-    const controller = new AbortController()
+    const lifecycle = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined, stopped = false, inFlight = false, failures = 0, request: AbortController | null = null
+    const schedule = (delay: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void load() }, delay) }
     async function load() {
+      if (stopped || lifecycle.signal.aborted || document.visibilityState !== 'visible' || inFlight) return
+      inFlight = true
+      const current = new AbortController(); request = current
+      let timedOut = false
+      const timeout = setTimeout(() => { timedOut = true; current.abort() }, 15000)
       try {
         const base = trustedApiBase(import.meta.env.BASE_URL, window.location.href)
-        const response = await fetch(new URL('quick-connect', base), { signal: controller.signal, credentials: 'omit', cache: 'no-store', redirect: 'error' })
-        if (response.status === 503 && errorCode(await readJson(response, controller.signal)) === 'STARTING') {
-          if (!controller.signal.aborted) { setInfo(null); setError('未来教室正在启动，就绪后会自动显示连接信息。') }
+        const response = await fetch(new URL('quick-connect', base), { signal: current.signal, credentials: 'omit', cache: 'no-store', redirect: 'error' })
+        if (response.status === 503 && errorCode(await readJson(response, current.signal)) === 'STARTING') {
+          if (!current.signal.aborted && !lifecycle.signal.aborted) { setInfo(null); setError('未来教室正在启动，就绪后会自动显示连接信息。') }
+          failures = 0
           return
         }
         if (!response.ok) throw new Error('连接信息尚未就绪，请稍后刷新。')
-        const next = connectionInfo(await readJson(response, controller.signal))
-        if (!controller.signal.aborted) { setInfo(next); setError('') }
-      } catch { if (!controller.signal.aborted) { setInfo(null); setError('暂时无法读取连接信息。请在教室电脑上通过托盘“快捷连接”打开，并稍后刷新。') } }
+        const next = connectionInfo(await readJson(response, current.signal))
+        if (!current.signal.aborted && !lifecycle.signal.aborted) { setInfo(next); setError(''); failures = 0 }
+      } catch { if (!lifecycle.signal.aborted) { failures++; setInfo(null); setError(timedOut ? '连接超时，正在稍后重试。' : '暂时无法读取连接信息。请在教室电脑上通过托盘“快捷连接”打开，并稍后刷新。') } }
+      finally {
+        clearTimeout(timeout)
+        if (request === current) request = null
+        inFlight = false
+        if (!stopped && !lifecycle.signal.aborted) schedule(document.visibilityState === 'visible' ? Math.min(30000, 5000 * 2 ** Math.min(failures, 3)) : 10000)
+      }
     }
+    const wake = () => { if (document.visibilityState === 'visible') { failures = 0; schedule(0) } }
+    reload.current = wake
+    document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake)
     void load()
-    return () => controller.abort()
-  }, [refresh])
+    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); lifecycle.abort(); request?.abort(); reload.current = null }
+  }, [])
   return <main id="main-content" className="quick-connect-page"><Card className="quick-connect-card"><CardHeader><CardTitle>快捷连接</CardTitle><CardDescription>老师扫码即可打开教室网站，无需手动输入地址。</CardDescription></CardHeader><CardContent>
     {info ? <ConnectionDetails info={info} /> : <p role="status">{error || '正在读取可用入口…'}</p>}
-    <Button type="button" variant="outline" onClick={() => setRefresh(value => value + 1)}>刷新连接信息</Button>
+    <Button type="button" variant="outline" onClick={() => reload.current?.()}>刷新连接信息</Button>
   </CardContent></Card></main>
 }

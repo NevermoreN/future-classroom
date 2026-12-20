@@ -38,10 +38,28 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
   }
   useEffect(() => {
     const controller = new AbortController()
-    void load(controller.signal, true).catch(() => { if (!controller.signal.aborted) setNotice('暂时无法读取更新状态，请稍后重新读取。') })
-    let polling = false
-    const timer = setInterval(() => { if (!active.current && !polling) { polling = true; void load(controller.signal).catch(() => undefined).finally(() => { polling = false }) } }, 3000)
-    return () => { clearInterval(timer); controller.abort(); active.current?.abort() }
+    let timer: ReturnType<typeof setTimeout> | undefined, stopped = false, polling = false, failures = 0, initialLoad = true
+    const schedule = (delay: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void poll() }, delay) }
+    const poll = async (resetDraft = false) => {
+      if (stopped || controller.signal.aborted) return
+      if (document.visibilityState !== 'visible') return
+      if (active.current || polling) { if (!stopped) schedule(3000); return }
+      polling = true
+      const shouldResetDraft = resetDraft || initialLoad
+      try {
+        await load(controller.signal, shouldResetDraft)
+        failures = 0; initialLoad = false
+      } catch {
+        if (!controller.signal.aborted) { failures++; if (shouldResetDraft) setNotice('暂时无法读取更新状态，请稍后重新读取。') }
+      } finally {
+        polling = false
+        if (!stopped && !controller.signal.aborted) schedule(document.visibilityState === 'visible' ? Math.min(30000, 3000 * 2 ** Math.min(failures, 3)) : 10000)
+      }
+    }
+    const wake = () => { if (document.visibilityState === 'visible') { failures = 0; schedule(0) } }
+    document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake)
+    void poll(true)
+    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); controller.abort(); active.current?.abort() }
   }, [])
   async function perform(action: (signal: AbortSignal) => Promise<void>) {
     if (busy || uncertain) return

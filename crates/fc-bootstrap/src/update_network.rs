@@ -143,6 +143,7 @@ struct Candidate {
     peer: Peer,
     seen: Instant,
     checked: Option<Instant>,
+    retry_after: Instant,
 }
 struct Shared {
     configuration: Option<NetworkConfiguration>,
@@ -150,6 +151,7 @@ struct Shared {
     repository: Option<PublishedRepository>,
     check: bool,
     candidates: Vec<Candidate>,
+    metadata_avoid: Option<[u8; 16]>,
     nonce: Option<([u8; 16], Instant)>,
     listener_ready: bool,
     requested: Option<(Peer, VerifiedTarget)>,
@@ -179,6 +181,7 @@ impl NetworkControl {
             repository: None,
             check: false,
             candidates: Vec::new(),
+            metadata_avoid: None,
             nonce: None,
             listener_ready: false,
             requested: None,
@@ -219,6 +222,7 @@ impl NetworkControl {
             .checked_add(1)
             .ok_or("update revision exhausted")?;
         s.candidates.clear();
+        s.metadata_avoid = None;
         s.nonce = None;
         s.requested = None;
         s.listener_ready = false;
@@ -233,8 +237,28 @@ impl NetworkControl {
             s.check = true;
             for p in &mut s.candidates {
                 p.checked = None;
+                p.retry_after = Instant::now();
+            }
+            s.metadata_avoid = None;
+        }
+    }
+    pub fn retry_candidate_after(&self, peer: Peer, delay: Duration) {
+        if let Ok(mut s) = self.0.lock() {
+            if let Some(candidate) = s
+                .candidates
+                .iter_mut()
+                .find(|candidate| candidate.peer.node == peer.node)
+            {
+                candidate.checked = None;
+                candidate.retry_after = Instant::now() + delay;
             }
         }
+    }
+    pub fn metadata_failed(&self, peer: Peer) {
+        if let Ok(mut s) = self.0.lock() {
+            s.metadata_avoid = Some(peer.node);
+        }
+        self.retry_candidate_after(peer, Duration::from_secs(60));
     }
     pub(crate) fn listener_ready(&self) -> bool {
         self.0.lock().is_ok_and(|state| state.listener_ready)
@@ -358,6 +382,12 @@ impl NetworkControl {
                 }) {
                     s.events.remove(i);
                 } else {
+                    // The metadata event was not queued. Clear the coalescing
+                    // flag so a later discovery attempt can retry instead of
+                    // being suppressed forever.
+                    if matches!(event, NetworkEvent::Metadata { .. }) {
+                        s.metadata_pending = false;
+                    }
                     return;
                 }
             }
@@ -414,6 +444,7 @@ impl NetworkControl {
         if let Some(p) = s.candidates.iter_mut().find(|p| p.peer.node == peer.node) {
             if p.peer != peer {
                 p.checked = None;
+                p.retry_after = Instant::now();
             }
             p.peer = peer;
             p.seen = Instant::now();
@@ -422,6 +453,7 @@ impl NetworkControl {
                 peer,
                 seen: Instant::now(),
                 checked: None,
+                retry_after: Instant::now(),
             });
         }
         None
@@ -646,6 +678,30 @@ impl UpdateNetwork {
 mod tests {
     use super::*;
     use fc_domain::https_settings::{HttpsCertificateRef, HttpsHost, HttpsSourceNetworks};
+
+    #[test]
+    fn failed_candidate_is_reopened_after_a_bounded_cooldown() {
+        let control = NetworkControl::new();
+        let peer = Peer {
+            node: [7; 16],
+            address: Ipv4Addr::new(192, 168, 1, 7),
+            port: 8443,
+            certificate_sha256: [8; 32],
+        };
+        let before = Instant::now();
+        control.0.lock().unwrap().candidates.push(Candidate {
+            peer,
+            seen: before,
+            checked: Some(before),
+            retry_after: before,
+        });
+        control.retry_candidate_after(peer, Duration::from_secs(60));
+        let state = control.0.lock().unwrap();
+        let candidate = &state.candidates[0];
+        assert!(candidate.checked.is_none());
+        assert!(candidate.retry_after >= before + Duration::from_secs(60));
+    }
+
     /// Real native TLS and sockets; the file-port fixture is memory-only so the
     /// test cannot mutate a classroom cache or execute an installer.
     #[test]

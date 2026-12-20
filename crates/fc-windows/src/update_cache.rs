@@ -384,30 +384,56 @@ impl UpdateCache {
         if cancelled() {
             return Err(CacheError::Cancelled);
         }
-        let mut state = self.state.lock().map_err(|_| CacheError::Busy)?;
-        let entry = state
-            .entries
-            .get(&target.sha256)
-            .ok_or(CacheError::NotReady)?;
-        if !entry.ready {
-            return Err(CacheError::NotReady);
+        // Reserve an owner before hashing, then release the state mutex while
+        // reading the payload. The owner prevents eviction or replacement, so
+        // the file handle remains bound to the entry that was verified.
+        {
+            let mut state = self.state.lock().map_err(|_| CacheError::Busy)?;
+            let entry = state
+                .entries
+                .get_mut(&target.sha256)
+                .ok_or(CacheError::NotReady)?;
+            if !entry.ready {
+                return Err(CacheError::NotReady);
+            }
+            entry.owners += 1;
         }
-        let mut file = open_file(&self.path(&target.sha256, true), false, false)?;
-        let mut hash = Sha256::new();
-        if hash_into(&mut file, &mut hash, cancelled)? != target.length {
-            return Err(CacheError::LengthMismatch);
-        }
-        if <[u8; 32]>::from(hash.finalize()) != target.sha256 {
-            return Err(CacheError::HashMismatch);
-        }
-        file.seek(SeekFrom::Start(0))?;
+        let verified = (|| {
+            let mut file = open_file(&self.path(&target.sha256, true), false, false)?;
+            let mut hash = Sha256::new();
+            if hash_into(&mut file, &mut hash, cancelled)? != target.length {
+                return Err(CacheError::LengthMismatch);
+            }
+            if <[u8; 32]>::from(hash.finalize()) != target.sha256 {
+                return Err(CacheError::HashMismatch);
+            }
+            file.seek(SeekFrom::Start(0))?;
+            Ok(file)
+        })();
+        let file = match verified {
+            Ok(file) => file,
+            Err(error) => {
+                if let Ok(mut state) = self.state.lock() {
+                    if let Some(entry) = state.entries.get_mut(&target.sha256) {
+                        entry.owners = entry.owners.saturating_sub(1);
+                    }
+                }
+                return Err(error);
+            }
+        };
+        let mut state = match self.state.lock() {
+            Ok(state) => state,
+            Err(_) => {
+                drop(file);
+                return Err(CacheError::Busy);
+            }
+        };
         state.clock += 1;
         let used = state.clock;
         let entry = state
             .entries
             .get_mut(&target.sha256)
-            .expect("checked entry");
-        entry.owners += 1;
+            .expect("verified owner keeps entry");
         entry.used = used;
         Ok(BlobLease {
             cache: self.clone(),

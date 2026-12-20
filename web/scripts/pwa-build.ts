@@ -2,10 +2,15 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { Plugin } from 'vite'
 
-export function serviceWorkerSource(base: string, assets: string[], version: string): string {
+export function serviceWorkerSource(base: string, assets: string[], version: string): string
+export function serviceWorkerSource(base: string, shell: string[], runtime: string[], version: string): string
+export function serviceWorkerSource(base: string, shell: string[], runtimeOrVersion: string[] | string, versionMaybe?: string): string {
+  const runtime = typeof runtimeOrVersion === 'string' ? [] : runtimeOrVersion
+  const version = typeof runtimeOrVersion === 'string' ? runtimeOrVersion : versionMaybe!
   return `const PREFIX = ${JSON.stringify(`fc-static:${base}:`)};
 const CACHE = PREFIX + ${JSON.stringify(version)};
-const STATIC = ${JSON.stringify(assets.map(name => base + name))};
+const STATIC = ${JSON.stringify(shell.map(name => base + name))};
+const RUNTIME = ${JSON.stringify(runtime.map(name => base + name))};
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(CACHE);
   // Keep classroom listener admission available: preload one resource at a time.
@@ -25,6 +30,15 @@ self.addEventListener('fetch', event => {
     }));
   } else if (STATIC.includes(url.pathname)) {
     event.respondWith(caches.open(CACHE).then(cache => cache.match(url.pathname)).then(hit => hit || fetch(request)));
+  } else if (RUNTIME.includes(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      const hit = await cache.match(url.pathname);
+      if (hit) return hit;
+      const response = await fetch(request);
+      if (response.ok) await cache.put(url.pathname, response.clone());
+      return response;
+    })());
   }
 });
 `
@@ -51,14 +65,22 @@ export function pwaBuild(): Plugin {
       for (const [fileName, source] of Object.entries(extra)) this.emitFile({ type: 'asset', fileName, source })
       // index.html is public app shell only; it contains no account or class
       // data. Vite emits it after this hook, but it exists when SW install runs.
-      const staticFiles = ['index.html', ...Object.keys(bundle).filter(name => /^assets\/[A-Za-z0-9_.-]+\.(js|css|png|svg)$/.test(name)), ...Object.keys(extra)].sort()
+      const bundleAssets = Object.keys(bundle).filter(name => /^assets\/[A-Za-z0-9_.-]+\.(js|css|png|svg)$/.test(name))
+      const chunks = new Map(Object.values(bundle).filter(item => item.type === 'chunk').map(item => [item.fileName, item]))
+      const shellChunks = new Set(Object.values(bundle).filter(item => item.type === 'chunk' && (item.isEntry || item.name === 'ClassroomHome')).map(item => item.fileName))
+      for (const fileName of [...shellChunks]) {
+        const chunk = chunks.get(fileName)
+        if (chunk?.type === 'chunk') for (const imported of chunk.imports) shellChunks.add(imported)
+      }
+      const shellFiles = ['index.html', ...Object.keys(extra), ...[...shellChunks], ...bundleAssets.filter(name => name.endsWith('.css'))].filter((name, index, all) => all.indexOf(name) === index).sort()
+      const runtimeFiles = bundleAssets.filter(name => !shellFiles.includes(name)).sort()
       const hash = createHash('sha256')
       for (const name of Object.keys(bundle).sort()) {
         const item = bundle[name]!
         hash.update(item.type === 'chunk' ? item.code : item.source)
       }
       for (const source of Object.values(extra)) hash.update(source)
-      this.emitFile({ type: 'asset', fileName: 'sw.js', source: serviceWorkerSource(base, staticFiles, hash.digest('hex').slice(0, 16)) })
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source: serviceWorkerSource(base, shellFiles, runtimeFiles, hash.digest('hex').slice(0, 16)) })
     },
   }
 }

@@ -1263,7 +1263,12 @@ where
                 fail(&shared, RuntimeError::StopTimeout);
             }
         }
-        std::thread::sleep(Duration::from_millis(1));
+        let report = net.report();
+        let quiet =
+            report.active_records == 0 && report.pending_jobs == 0 && report.cleanup_pending == 0;
+        // Local HTTPS remains responsive during traffic, but should not spin
+        // at 1 kHz while the classroom has no active browser request.
+        std::thread::sleep(Duration::from_millis(if quiet { 10 } else { 1 }));
     }
     drop(net);
     drop(uploads);

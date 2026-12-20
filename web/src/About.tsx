@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { readJson, trustedApiBase } from './api/client'
@@ -24,21 +24,37 @@ export function aboutInfo(raw: unknown): AboutInfo {
 export default function About() {
   const [info, setInfo] = useState<AboutInfo | null>(null)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
-  const [refresh, setRefresh] = useState(0)
+  const reload = useRef<(() => void) | null>(null)
   useEffect(() => {
-    const controller = new AbortController()
-    const timer = setInterval(() => setRefresh(value => value + 1), 3000)
+    const lifecycle = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined, stopped = false, inFlight = false, failures = 0, request: AbortController | null = null
+    const schedule = (delay: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void load() }, delay) }
     async function load() {
+      if (stopped || lifecycle.signal.aborted || document.visibilityState !== 'visible' || inFlight) return
+      inFlight = true
+      const current = new AbortController(); request = current
+      let timedOut = false
+      const timeout = setTimeout(() => { timedOut = true; current.abort() }, 15000)
       try {
-        const response = await fetch(new URL('about', trustedApiBase(import.meta.env.BASE_URL, window.location.href)), { signal: controller.signal, credentials: 'omit', cache: 'no-store', redirect: 'error' })
+        const response = await fetch(new URL('about', trustedApiBase(import.meta.env.BASE_URL, window.location.href)), { signal: current.signal, credentials: 'omit', cache: 'no-store', redirect: 'error' })
         if (!response.ok) throw new Error('读取失败')
-        const next = aboutInfo(await readJson(response, controller.signal))
-        if (!controller.signal.aborted) { setInfo(next); setError('') }
-      } catch { if (!controller.signal.aborted) setError('暂时无法连接未来教室。如果正在安装更新，程序重新启动后此页会自动恢复。') }
+        const next = aboutInfo(await readJson(response, current.signal))
+        if (!current.signal.aborted && !lifecycle.signal.aborted) { setInfo(next); setError(''); failures = 0 }
+      } catch {
+        if (!lifecycle.signal.aborted) { failures++; setError(timedOut ? '连接超时，正在稍后重试。' : '暂时无法连接未来教室。如果正在安装更新，程序重新启动后此页会自动恢复。') }
+      } finally {
+        clearTimeout(timeout)
+        if (request === current) request = null
+        inFlight = false
+        if (!stopped && !lifecycle.signal.aborted) schedule(document.visibilityState === 'visible' ? Math.min(30000, 3000 * 2 ** Math.min(failures, 3)) : 10000)
+      }
     }
+    const wake = () => { if (document.visibilityState === 'visible') { failures = 0; schedule(0) } }
+    reload.current = wake
+    document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake)
     void load()
-    return () => { clearInterval(timer); controller.abort() }
-  }, [refresh])
+    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); lifecycle.abort(); request?.abort(); reload.current = null }
+  }, [])
   async function check() {
     if (!info?.actionToken || busy) return
     setBusy(true); setError('')
@@ -48,7 +64,7 @@ export default function About() {
       if (base.protocol !== 'https:') throw new ProtocolFault()
       const response = await fetch(new URL('about/check', base), { method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'X-FC-Update': info.actionToken }, body: JSON.stringify({ schemaVersion: 1 }) })
       if (!response.ok) throw new Error('请求未确认')
-      setInfo(aboutInfo(await readJson(response, controller.signal))); setRefresh(value => value + 1)
+      setInfo(aboutInfo(await readJson(response, controller.signal))); reload.current?.()
     } catch { setError('更新检查尚未确认，请查看下方状态。程序重启后会自动重新连接。') }
     finally { clearTimeout(timer); setBusy(false) }
   }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Download, RefreshCw, Search, Star } from 'lucide-react'
 import brand from './assets/icons/brand.png'
 import { Button } from '@/components/ui/button'
@@ -13,6 +13,7 @@ export default function ClassroomHome({ onInstallHelp, installed = false }: { on
   const [directory, setDirectory] = useState<ClassroomDirectory | null>(null)
   const [loading, setLoading] = useState(true), [notice, setNotice] = useState(''), [refresh, setRefresh] = useState(0)
   const [search, setSearch] = useState(''), [filter, setFilter] = useState('all'), [confirm, setConfirm] = useState<string | null>(null)
+  const requestInFlight = useRef(false), pollFailures = useRef(0), requestToken = useRef(0)
   function persist(next: SavedClassroom[]) {
     setSaved(next)
     try { if (!saveClassrooms(window.localStorage, next)) setNotice('浏览器未允许保存收藏，当前页面仍可使用。') }
@@ -20,7 +21,10 @@ export default function ClassroomHome({ onInstallHelp, installed = false }: { on
   }
   useEffect(() => {
     const controller = new AbortController()
-    const timeout = window.setTimeout(() => controller.abort(), 12_000)
+    let timedOut = false
+    const timeout = window.setTimeout(() => { timedOut = true; controller.abort() }, 12_000)
+    const token = ++requestToken.current
+    requestInFlight.current = true
     setLoading(true); setNotice('')
     async function load() {
       try {
@@ -29,6 +33,7 @@ export default function ClassroomHome({ onInstallHelp, installed = false }: { on
         if (!response.ok) throw new Error()
         const next = classroomDirectory(await readJson(response, controller.signal))
         if (controller.signal.aborted) return
+        pollFailures.current = 0
         setDirectory(next)
         setSaved(previous => {
           const merged = mergeClassrooms(next.rooms, previous)
@@ -36,21 +41,28 @@ export default function ClassroomHome({ onInstallHelp, installed = false }: { on
           return merged
         })
       } catch {
+        if (!controller.signal.aborted || timedOut) pollFailures.current = Math.min(pollFailures.current + 1, 3)
         if (active) { setDirectory(null); setNotice('暂时无法连接教室。下方保留本机收藏和最近名单，连接状态未知；请连接学校网络后刷新。') }
-      } finally { if (active) setLoading(false); window.clearTimeout(timeout) }
+      } finally { if (requestToken.current === token) requestInFlight.current = false; if (active) setLoading(false); window.clearTimeout(timeout) }
     }
     let active = true
     void load()
     return () => { active = false; controller.abort(); window.clearTimeout(timeout) }
   }, [refresh])
   useEffect(() => {
-    const update = () => setRefresh(value => value + 1)
-    const visible = () => { if (document.visibilityState === 'visible' && navigator.onLine !== false) update() }
-    const timer = window.setInterval(visible, 15_000)
-    window.addEventListener('online', update)
-    window.addEventListener('offline', update)
-    document.addEventListener('visibilitychange', visible)
-    return () => { window.clearInterval(timer); window.removeEventListener('online', update); window.removeEventListener('offline', update); document.removeEventListener('visibilitychange', visible) }
+    let timer: number | undefined, stopped = false
+    const schedule = (delay: number) => { if (!stopped) { if (timer) window.clearTimeout(timer); timer = window.setTimeout(run, delay) } }
+    const run = () => {
+      if (document.visibilityState !== 'visible' || navigator.onLine === false) { schedule(30_000); return }
+      if (!requestInFlight.current) setRefresh(value => value + 1)
+      schedule(Math.min(60_000, 15_000 * 2 ** Math.min(pollFailures.current, 2)))
+    }
+    const visible = () => { if (document.visibilityState === 'visible' && navigator.onLine !== false) schedule(0) }
+    const online = () => schedule(0)
+    const offline = () => schedule(30_000)
+    window.addEventListener('online', online); window.addEventListener('offline', offline); document.addEventListener('visibilitychange', visible)
+    schedule(15_000)
+    return () => { stopped = true; if (timer) window.clearTimeout(timer); window.removeEventListener('online', online); window.removeEventListener('offline', offline); document.removeEventListener('visibilitychange', visible) }
   }, [])
   const rooms = saved.filter(room => `${room.schoolName} ${room.className ?? ''} ${room.address}`.toLowerCase().includes(search.toLowerCase())
     && (filter === 'all' || (filter === 'favorite' ? room.favorite : room.recent)))

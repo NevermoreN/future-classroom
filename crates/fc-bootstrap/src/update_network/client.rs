@@ -658,9 +658,20 @@ impl UpdateNetwork {
                     shared
                         .candidates
                         .retain(|c| c.seen.elapsed() < Duration::from_secs(90));
-                    if let Some(candidate) =
-                        shared.candidates.iter_mut().find(|c| c.checked.is_none())
-                    {
+                    let avoid = shared.metadata_avoid;
+                    let now = Instant::now();
+                    let eligible = |candidate: &Candidate| {
+                        candidate.checked.is_none() && now >= candidate.retry_after
+                    };
+                    let index = shared
+                        .candidates
+                        .iter()
+                        .position(|candidate| {
+                            eligible(candidate) && avoid != Some(candidate.peer.node)
+                        })
+                        .or_else(|| shared.candidates.iter().position(eligible));
+                    if let Some(index) = index {
+                        let candidate = &mut shared.candidates[index];
                         candidate.checked = Some(Instant::now());
                         self.client = Some(Client::metadata(candidate.peer));
                     }
@@ -711,12 +722,37 @@ impl UpdateNetwork {
             if client.failed {
                 if let FetchPurpose::Blob(target) = client.purpose {
                     if client.attempt < 3 {
-                        self.retry_blob = Some((client.peer, target, client.attempt + 1));
+                        let fallback = self
+                            .control
+                            .0
+                            .lock()
+                            .ok()
+                            .and_then(|shared| {
+                                shared
+                                    .candidates
+                                    .iter()
+                                    .filter(|candidate| {
+                                        candidate.peer.node != client.peer.node
+                                            && candidate.seen.elapsed() < Duration::from_secs(90)
+                                    })
+                                    .map(|candidate| candidate.peer)
+                                    .next()
+                            })
+                            .unwrap_or(client.peer);
+                        self.retry_blob = Some((fallback, target, client.attempt + 1));
                         self.retry_at = Instant::now()
                             + Duration::from_secs([5, 15, 60][client.attempt as usize]);
+                    } else {
+                        self.control
+                            .retry_candidate_after(client.peer, Duration::from_secs(60));
                     }
                 } else {
+                    self.control.metadata_failed(client.peer);
                     self.retry_at = Instant::now() + Duration::from_secs(5);
+                }
+            } else if matches!(client.purpose, FetchPurpose::Metadata) {
+                if let Ok(mut shared) = self.control.0.lock() {
+                    shared.metadata_avoid = None;
                 }
             }
         } else {

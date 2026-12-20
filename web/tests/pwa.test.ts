@@ -72,4 +72,26 @@ describe('PWA cache boundary', () => {
     owner.handlers.activate!({ waitUntil: (promise: Promise<void>) => { activation = promise } }); await activation
     expect(owner.deleted).toEqual(['fc-static:/pwa/:old'])
   })
+  it('preloads the public classroom chunk and caches other bundles only after use', async () => {
+    const handlers: Record<string, (event: any) => void> = {}
+    const stored: string[] = [], put: string[] = []
+    const cache = {
+      addAll: async (requests: { url: string }[]) => { stored.push(...requests.map(request => request.url)) },
+      match: async () => undefined,
+      put: async (path: string) => { put.push(path) },
+    }
+    const self = { location: { origin: 'https://192.168.1.2:8443' }, addEventListener: (event: string, handler: (event: any) => void) => { handlers[event] = handler } }
+    runInNewContext(serviceWorkerSource('/fc/', ['index.html', 'assets/ClassroomHome.js'], ['assets/AdminWorkspace.js'], 'v2'), {
+      self, URL, Response, Request: class { constructor(public url: string, public options: RequestInit) {} },
+      caches: { open: async () => cache, keys: async () => [], delete: async () => undefined },
+      fetch: async () => new Response('network'),
+    })
+    let installed: Promise<void> | undefined
+    handlers.install!({ waitUntil: (promise: Promise<void>) => { installed = promise } }); await installed
+    expect(stored).toEqual(['/fc/index.html', '/fc/assets/ClassroomHome.js'])
+    let response: Promise<Response> | undefined
+    handlers.fetch!({ request: { url: 'https://192.168.1.2:8443/fc/assets/AdminWorkspace.js', method: 'GET', mode: 'cors' }, respondWith: (promise: Promise<Response>) => { response = promise } })
+    expect(await (await response)!.text()).toBe('network')
+    expect(put).toEqual(['/fc/assets/AdminWorkspace.js'])
+  })
 })
