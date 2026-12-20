@@ -242,7 +242,7 @@ fn image_entries(
     scene: &SceneSnapshot,
     published: &[PublishedContentSnapshot],
 ) -> Vec<PublishedContentSnapshot> {
-    let mut entries = Vec::new();
+    let mut entries = Vec::with_capacity(published.len().min(8));
     for entry in published {
         let PublishedContentDescriptor::Image {
             current,
