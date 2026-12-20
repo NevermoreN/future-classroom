@@ -30,6 +30,7 @@ pub fn about_url() -> Option<String> {
 
 /// The network owner publishes after native TLS and application attachment,
 /// and clears before stopping admission. This grants no user authorization.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn publish(port: u16) {
     PORT.store(port, Ordering::Release);
 }

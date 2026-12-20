@@ -420,6 +420,7 @@ pub struct WebService {
 impl WebService {
     /// Single nonblocking authority read for the existing network loop; no SQL,
     /// credentials, session lease, waiting or account details enter discovery.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn lan_discovery_payload(&self, address: &str) -> WebResult<Vec<u8>> {
         let room = self.current_classroom(address)?;
         fc_protocol::web::responses::lan_discovery(
@@ -429,6 +430,7 @@ impl WebService {
         )
         .map_err(|_| WebServiceError::Unavailable)
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn current_classroom(
         &self,
         address: &str,
@@ -510,6 +512,7 @@ impl WebService {
     }
     /// Native local-runtime callback only, after its exact configure_lan call
     /// succeeded. LAN admission changes never revoke local page credentials.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn set_lan_ready(&self, ready: bool) -> WebResult<()> {
         let mut state = self
             .inner

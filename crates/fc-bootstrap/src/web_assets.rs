@@ -104,6 +104,7 @@ pub struct StaticBody {
 impl StaticBody {
     /// Already bounded application JSON can use the same acknowledged chunk
     /// sender. Its allocation is charged to the owning request, not the bundle.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn from_owned(bytes: Vec<u8>) -> Self {
         let end = bytes.len();
         Self {

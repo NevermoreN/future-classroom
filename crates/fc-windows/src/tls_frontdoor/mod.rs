@@ -182,6 +182,7 @@ pub(super) struct Frame {
     pub token: RequestToken,
     pub call: Call,
     pub scope: TlsListenerScope,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub peer: Option<UpdatePeerIdentity>,
     pub input: [u8; BUFFER_BYTES],
     pub input_len: usize,

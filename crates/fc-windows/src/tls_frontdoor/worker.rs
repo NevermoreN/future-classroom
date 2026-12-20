@@ -259,6 +259,7 @@ impl Worker {
             .complete
             .take()
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(super) fn configure_update(
         &self,
         configuration: Option<super::CredentialConfiguration>,
@@ -278,6 +279,7 @@ impl Worker {
         slot.pending = Some(configuration);
         Ok(())
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(super) fn poll_update_configured(&self) -> Option<Result<(), TlsError>> {
         self.owner
             .as_ref()?
