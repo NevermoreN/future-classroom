@@ -4,9 +4,7 @@ use super::super::{Initialize, SessionControl, Work};
 use super::*;
 use fc_bootstrap::backend::MediaReservation;
 use fc_bootstrap::profile_content_files::ImagePageInput;
-use fc_domain::{
-    desktop::DisplaySettings, identity::IdentityCommand, layout::*, profile::LayoutDocument,
-};
+use fc_domain::{identity::IdentityCommand, layout::*};
 use fc_presentation::scene::{ContentTextSource, SceneContentIdentity};
 use fc_runtime::worker::{JobTicket, Task, WorkerHandle, WorkerPool};
 use fc_security::Password;
@@ -180,7 +178,8 @@ impl Task for Job {
                             .identity(lease, IdentityCommand::BindCurrentClass { id: class })?)
                     },
                 )?;
-                let mut layout = LayoutDocument::default();
+                let current = checked(backend.read_public_layout(lease))?;
+                let mut layout = current.layout.clone();
                 // Two real glass groups replace fallback; Recess's display slot
                 // is explicitly removed so six builtins + two groups stays at 8.
                 let removed: Vec<_> = layout
@@ -196,6 +195,10 @@ impl Task for Job {
                     .map(|node| node.id)
                     .collect();
                 layout.tree.nodes.retain(|node| !removed.contains(&node.id));
+                layout
+                    .tree
+                    .canvas_frames
+                    .retain(|frame| !removed.contains(&frame.node_id));
                 for node in &mut layout.tree.nodes {
                     node.children.retain(|id| !removed.contains(id));
                 }
@@ -261,10 +264,10 @@ impl Task for Job {
                     |backend| {
                         Ok(backend.save_public_layout(
                             lease,
-                            Revision::default(),
-                            Revision::default(),
+                            current.layout.revision,
+                            current.display.revision,
                             layout,
-                            DisplaySettings::default(),
+                            current.display,
                         )?)
                     },
                 )?;
