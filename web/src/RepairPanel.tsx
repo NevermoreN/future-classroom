@@ -30,16 +30,16 @@ export default function RepairPanel({ boot }: { boot: RepairBoot }) {
     if (!ready || closed) return
     let timer: number | undefined
     let stopped = false
+    const terminal = () => ['FINISHED', 'CANCELLED', 'FAILED', 'RETAINED'].includes(current.current?.phase ?? '')
     const schedule = (delay: number) => { if (!stopped) timer = window.setTimeout(run, delay) }
     const run = async () => {
       if (stopped) return
       if (document.visibilityState !== 'visible') { schedule(5000); return }
-      const phase = current.current?.phase
-      if (['FINISHED', 'CANCELLED', 'FAILED', 'RETAINED'].includes(phase ?? '')) return
+      if (terminal()) return
       await read(false)
-      schedule(document.visibilityState === 'visible' ? 2000 : 5000)
+      if (!terminal()) schedule(document.visibilityState === 'visible' ? 2000 : 5000)
     }
-    const wake = () => { if (document.visibilityState === 'visible') { if (timer) window.clearTimeout(timer); schedule(0) } }
+    const wake = () => { if (document.visibilityState === 'visible' && !terminal()) { if (timer) window.clearTimeout(timer); schedule(0) } }
     document.addEventListener('visibilitychange', wake)
     schedule(0)
     return () => { stopped = true; if (timer) window.clearTimeout(timer); document.removeEventListener('visibilitychange', wake) }
