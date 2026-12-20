@@ -166,9 +166,9 @@ export function CalendarPreview({ classId, targetDate, candidate, expectedRevisi
   async function load() {
     const controller = new AbortController(); running.current = controller
     setPreview(null); setBusy(true); setError('')
-    try { const result = await api.preview(classId, targetDate, candidate, expectedRevision, csrf, controller.signal); if (!controller.signal.aborted) setPreview(result) }
-    catch (failure) { if (!isAborted(failure)) setError(failure instanceof ApiError && failure.status === 409 ? '课表已变化，请重新读取后预览。' : '暂时无法预览，请核对覆盖日期和课表来源。') }
-    finally { if (!controller.signal.aborted) setBusy(false) }
+    try { const result = await api.preview(classId, targetDate, candidate, expectedRevision, csrf, controller.signal); if (!controller.signal.aborted && running.current === controller) setPreview(result) }
+    catch (failure) { if (running.current === controller && !isAborted(failure)) setError(failure instanceof ApiError && failure.status === 409 ? '课表已变化，请重新读取后预览。' : '暂时无法预览，请核对覆盖日期和课表来源。') }
+    finally { if (running.current === controller) { running.current = null; setBusy(false) } }
   }
   return <>
     <Button type="button" variant="outline" disabled={!classId || !targetDate || busy} onClick={() => { void load() }}>预览这一天的课表</Button>
