@@ -32,6 +32,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Discovery sockets are non-blocking and do not need a 100 ms control tick.
+// A quarter-second keeps QR/classroom refresh responsive while avoiding four
+// wakeups per second for an otherwise idle classroom service.
+const DISCOVERY_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
 pub struct PreparedLocal {
     pub port: u16,
     pub prefix: ListenPrefix,
@@ -1051,7 +1056,7 @@ where
             state.report = Some(report);
         }
         if !stopping && !business_draining && Instant::now() >= discovery_poll_at {
-            discovery_poll_at = Instant::now() + Duration::from_millis(100);
+            discovery_poll_at = Instant::now() + DISCOVERY_POLL_INTERVAL;
             if let Some(address) = discovery_control.quick_connect_url() {
                 let host = discovery_control
                     .live_lan_configuration()
@@ -1182,7 +1187,7 @@ where
             }
         }
         if !stopping && !business_draining && Instant::now() >= update_discovery_at {
-            update_discovery_at = Instant::now() + Duration::from_millis(100);
+            update_discovery_at = Instant::now() + DISCOVERY_POLL_INTERVAL;
             net.update_discovery(&mut discovery);
             if discovery_control.quick_connect_url().is_none() {
                 let control = shared
