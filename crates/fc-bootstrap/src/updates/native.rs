@@ -451,7 +451,11 @@ impl UpdateControl {
                 let state = backend
                     .advance_background_update(job, UpdateJobPhase::NeedsReconcile)
                     .map_err(err)?;
-                let job = state.jobs.iter().find(|j| job_key(j) == job_id).unwrap();
+                let job = state
+                    .jobs
+                    .iter()
+                    .find(|j| job_key(j) == job_id)
+                    .ok_or("更新任务记录在收尾时丢失。")?;
                 backend
                     .advance_background_update(job, UpdateJobPhase::Failed)
                     .map_err(err)?;
@@ -975,13 +979,14 @@ impl Native {
                     )
                     .map(|()| UpdateTick::Idle);
             }
-            backend
+            let created = backend
                 .begin_background_update(state.revision, state.policy.revision, claims.identity)
-                .map_err(err)?
+                .map_err(err)?;
+            created
                 .jobs
                 .last()
-                .unwrap()
-                .clone()
+                .cloned()
+                .ok_or("更新任务未能建立记录。")?
         };
         let key = job_key(&job);
         let directory = self.root.join("staging").join(hex(&key));
@@ -1061,7 +1066,12 @@ impl Native {
             let saved = backend
                 .advance_background_update(&job, UpdateJobPhase::Ready)
                 .map_err(err)?;
-            job = saved.jobs.iter().find(|j| j.id == job.id).unwrap().clone();
+            job = saved
+                .jobs
+                .iter()
+                .find(|j| j.id == job.id)
+                .cloned()
+                .ok_or("更新任务在进入就绪状态时丢失。")?;
         }
         // Only fully native-inspected sources are advertised, including an
         // imported package used as the school's first distribution seed.
@@ -1179,7 +1189,12 @@ impl Native {
                     let saved = backend
                         .advance_background_update(&job, UpdateJobPhase::NeedsReconcile)
                         .map_err(err)?;
-                    job = saved.jobs.iter().find(|j| j.id == job.id).unwrap().clone();
+                    job = saved
+                        .jobs
+                        .iter()
+                        .find(|j| j.id == job.id)
+                        .cloned()
+                        .ok_or("更新任务在恢复阶段丢失。")?;
                     backend
                         .advance_background_update(&job, UpdateJobPhase::Failed)
                         .map_err(err)?;
@@ -1218,7 +1233,12 @@ impl Native {
                             },
                         )
                         .map_err(err)?;
-                    job = saved.jobs.iter().find(|j| j.id == job.id).unwrap().clone();
+                    job = saved
+                        .jobs
+                        .iter()
+                        .find(|j| j.id == job.id)
+                        .cloned()
+                        .ok_or("更新任务在安装确认时丢失。")?;
                 }
                 if !job.phase.settled() {
                     backend
@@ -1232,7 +1252,12 @@ impl Native {
                     let saved = backend
                         .advance_background_update(&job, UpdateJobPhase::NeedsReconcile)
                         .map_err(err)?;
-                    job = saved.jobs.iter().find(|j| j.id == job.id).unwrap().clone();
+                    job = saved
+                        .jobs
+                        .iter()
+                        .find(|j| j.id == job.id)
+                        .cloned()
+                        .ok_or("失败的更新任务在收尾时丢失。")?;
                 }
                 if !job.phase.settled() {
                     backend
