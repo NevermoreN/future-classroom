@@ -23,7 +23,7 @@ pub(super) struct TreeRenderer {
     card_nodes: Vec<Option<usize>>,
     child_nodes: Vec<Vec<usize>>,
     groups: Vec<Group>,
-    backgrounds: Vec<(usize, Surface)>,
+    backgrounds: Vec<Option<Surface>>,
     special: Vec<usize>,
     lesson_control: Option<fc_presentation::scene::LessonControlContent>,
     base_bytes: u64,
@@ -714,7 +714,7 @@ fn contents(
     if clip.empty() {
         return Ok(());
     }
-    if let Some((_, bg)) = t.backgrounds.iter().find(|(i, _)| *i == index) {
+    if let Some(bg) = t.backgrounds[index].as_ref() {
         blend(dst, area, bg.dib.pixels(), Area::rect(bg.rect), clip, 1.);
     }
     if let Some(card) = node.card_index {
@@ -963,7 +963,9 @@ pub(super) fn present(
         let mut target_reserve = 0;
         let mut special =
             Vec::with_capacity(scene.cards.len() + usize::from(scene.lesson_control.is_some()));
-        let mut backgrounds = Vec::with_capacity(source.nodes.len());
+        let mut backgrounds = (0..source.nodes.len())
+            .map(|_| None)
+            .collect::<Vec<Option<Surface>>>();
         for (i, n) in source.nodes.iter().enumerate() {
             if n.glass.is_some() && n.card_index.is_none() {
                 charge(&mut total, n.rect)?;
@@ -971,7 +973,7 @@ pub(super) fn present(
                 if total + target_reserve > DIB_BUDGET {
                     return Err(oom());
                 }
-                backgrounds.push((i, background(&renderer.graphics, n)?));
+                backgrounds[i] = Some(background(&renderer.graphics, n)?);
             }
         }
         let mut groups = Vec::with_capacity(roots.len());
