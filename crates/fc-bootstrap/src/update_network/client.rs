@@ -599,7 +599,7 @@ impl Session {
                         }
                         self.consume_cipher(result.consumed)?;
                         self.need_read = false;
-                        let body = self.parser.feed(&result.output)?;
+                        let body = self.parser.feed_owned(result.output)?;
                         if self.parser.complete() {
                             self.complete = true;
                             self.close(host);

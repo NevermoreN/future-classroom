@@ -188,13 +188,17 @@ impl ResponseParser {
             expected,
         }
     }
+    #[cfg(test)]
     pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.feed_owned(bytes.to_vec())
+    }
+    pub fn feed_owned(&mut self, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         let body = if !self.head_complete {
             let end = self.head.len() + bytes.len();
             if end > 8192 + 16384 {
                 return Err("update response head bound".into());
             }
-            self.head.extend_from_slice(bytes);
+            self.head.extend_from_slice(&bytes);
             let Some(pos) = self.head.windows(4).position(|v| v == b"\r\n\r\n") else {
                 if self.head.len() > 8192 {
                     return Err("update head too large".into());
@@ -210,7 +214,7 @@ impl ResponseParser {
             self.head.clear();
             body
         } else {
-            bytes.to_vec()
+            bytes
         };
         self.received = self
             .received
