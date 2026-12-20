@@ -455,6 +455,7 @@ struct Session {
     pending_tls: bool,
     cipher: Vec<u8>,
     wire: Vec<u8>,
+    read_buffer: Vec<u8>,
     wire_pos: usize,
     need_read: bool,
     pub complete: bool,
@@ -488,6 +489,7 @@ impl Session {
             pending_tls: false,
             cipher: Vec::new(),
             wire: Vec::new(),
+            read_buffer: Vec::with_capacity(CHUNK),
             wire_pos: 0,
             need_read: false,
             complete: false,
@@ -624,12 +626,11 @@ impl Session {
         if capacity == 0 {
             return Err("update TLS record exceeds frame".into());
         }
-        let mut bytes = vec![0u8; capacity];
-        match host.update_fetch_read(self.token, &mut bytes) {
+        self.read_buffer.resize(capacity, 0);
+        match host.update_fetch_read(self.token, &mut self.read_buffer) {
             Ok(0) => return Err("update EOF before complete response".into()),
             Ok(n) => {
-                bytes.truncate(n);
-                self.cipher.extend_from_slice(&bytes);
+                self.cipher.extend_from_slice(&self.read_buffer[..n]);
                 self.need_read = false;
                 self.last_activity = now;
                 self.next_read = now + Duration::from_micros((n as u64 * 1_000_000) / rate);
