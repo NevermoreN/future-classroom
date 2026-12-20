@@ -127,6 +127,30 @@ impl<'a> Ref<'a> {
         }
     }
 }
+struct ChildRefs<'a> {
+    tree: &'a LayoutTree,
+    subject: Option<Ref<'a>>,
+    ids: std::slice::Iter<'a, LayoutNodeId>,
+}
+impl<'a> Iterator for ChildRefs<'a> {
+    type Item = Ref<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(subject) = self.subject.take() {
+            return Some(subject);
+        }
+        for id in &mut self.ids {
+            let child = Ref {
+                tree: self.tree,
+                id: *id,
+            };
+            if !matches!(child.node().kind, NodeKind::Widget(WidgetKind::Recess)) {
+                return Some(child);
+            }
+        }
+        None
+    }
+}
 struct BoxNode<'a> {
     node: Ref<'a>,
     rect: Rect,
@@ -157,26 +181,24 @@ impl<'a> Solver<'a> {
             .iter()
             .find(|s| s.key == n.key() && n.node().kind == NodeKind::Widget(s.kind))
     }
-    fn children(&self, n: Ref<'a>) -> Vec<Ref<'a>> {
+    fn children(&self, n: Ref<'a>) -> ChildRefs<'a> {
         if matches!(n.node().kind, NodeKind::Outlet { .. }) {
             if let Some(tree) = self.subject {
-                return Vec::from([Ref {
+                return ChildRefs {
                     tree,
-                    id: tree.root,
-                }]);
+                    subject: Some(Ref {
+                        tree,
+                        id: tree.root,
+                    }),
+                    ids: [].iter(),
+                };
             }
         }
-        let mut children = Vec::with_capacity(n.node().children.len());
-        for id in &n.node().children {
-            let child = Ref {
-                tree: n.tree,
-                id: *id,
-            };
-            if !matches!(child.node().kind, NodeKind::Widget(WidgetKind::Recess)) {
-                children.push(child);
-            }
+        ChildRefs {
+            tree: n.tree,
+            subject: None,
+            ids: n.node().children.iter(),
         }
-        children
     }
     fn active(&self, n: Ref<'a>) -> bool {
         match n.node().kind {
@@ -256,15 +278,12 @@ impl<'a> Solver<'a> {
         } else {
             Self::axis(axis, Some(available), 0.)?.1
         };
-        let children: Vec<_> = self
-            .children(n)
-            .into_iter()
-            .filter(|c| self.active(*c))
-            .collect();
         let mut min: f32 = 0.;
         let mut pref: f32 = 0.;
-        for c in &children {
-            let (a, b, _) = self.widths(*c, (child_available - pad * 2.).max(0.))?;
+        let mut child_count = 0_usize;
+        for c in self.children(n).filter(|c| self.active(*c)) {
+            child_count += 1;
+            let (a, b, _) = self.widths(c, (child_available - pad * 2.).max(0.))?;
             if flow == Flow::Row {
                 min += a;
                 pref += b;
@@ -278,7 +297,7 @@ impl<'a> Solver<'a> {
             }
         }
         if flow != Flow::Column {
-            let gaps = gap * children.len().saturating_sub(1) as f32;
+            let gaps = gap * child_count.saturating_sub(1) as f32;
             if flow == Flow::Row {
                 min += gaps;
             }
@@ -317,17 +336,18 @@ impl<'a> Solver<'a> {
                 .map_or(0., |s| s.min_height.max(s.body.minimum_height()));
         }
         let (flow, pad, gap) = self.flow(n);
-        let cs: Vec<_> = self
-            .children(n)
-            .into_iter()
-            .filter(|c| self.active(*c))
-            .collect();
-        let content = if flow == Flow::Column {
-            cs.iter().map(|c| self.min_height(*c)).sum::<f32>()
-                + gap * cs.len().saturating_sub(1) as f32
-        } else {
-            cs.iter().map(|c| self.min_height(*c)).fold(0., f32::max)
-        } + pad * 2.;
+        let mut child_count = 0_usize;
+        let mut child_height = 0.;
+        for c in self.children(n).filter(|c| self.active(*c)) {
+            child_count += 1;
+            let height = self.min_height(c);
+            if flow == Flow::Column {
+                child_height += height;
+            } else {
+                child_height = child_height.max(height);
+            }
+        }
+        let content = child_height + gap * child_count.saturating_sub(1) as f32 + pad * 2.;
         let min = match self.axes(n).expect("container").1 {
             AxisSize::Fixed(v) => v as f32,
             AxisSize::Content { min, .. } | AxisSize::Percent { min, .. } => min as f32,
@@ -338,15 +358,12 @@ impl<'a> Solver<'a> {
         let children = if matches!(n.node().kind, NodeKind::Widget(_)) {
             vec![]
         } else {
-            let children: Vec<_> = self
-                .children(n)
-                .into_iter()
-                .filter(|c| self.active(*c))
-                .collect();
-            if children.len() != 1 {
+            let mut children = self.children(n).filter(|c| self.active(*c));
+            let child = children.next()?;
+            if children.next().is_some() {
                 return None;
             }
-            vec![self.fit_single_content(children[0], width, height)?]
+            vec![self.fit_single_content(child, width, height)?]
         };
         Some(BoxNode {
             node: n,
@@ -380,7 +397,7 @@ impl<'a> Solver<'a> {
         // Frames retain their declared size even when clipped by a smaller parent.
         if self.canvas_parent(n) {
             let mut children = Vec::with_capacity(n.node().children.len());
-            for c in self.children(n).into_iter().filter(|c| self.active(*c)) {
+            for c in self.children(n).filter(|c| self.active(*c)) {
                 let f = self.frame(c).expect("validated complete canvas siblings");
                 let mut child = self.layout(
                     c,
@@ -471,11 +488,7 @@ impl<'a> Solver<'a> {
         }
         let inner_w = width - pad * 2.;
         let inner_h = cap - pad * 2.;
-        let cs: Vec<_> = self
-            .children(n)
-            .into_iter()
-            .filter(|c| self.active(*c))
-            .collect();
+        let cs: Vec<_> = self.children(n).filter(|c| self.active(*c)).collect();
         let mut placed = Vec::with_capacity(cs.len());
         let mut used_w: f32 = 0.;
         let mut used_h: f32 = 0.;
