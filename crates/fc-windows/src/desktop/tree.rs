@@ -32,6 +32,7 @@ struct Group {
     node: usize,
     input: InputStrip,
     dirty: Option<RECT>,
+    scratch_targets: Vec<HitTarget>,
 }
 impl TreeRenderer {
     pub(super) fn clear_input(&self) {
@@ -807,7 +808,10 @@ fn compose_group(t: &mut TreeRenderer, group: usize, cards: &[Card], patch: Area
 }
 fn aggregate_inputs(t: &mut TreeRenderer, cards: &[Card]) {
     for group in &mut t.groups {
-        let mut targets = Vec::new();
+        // Reuse the previous target allocation. Input aggregation runs on every
+        // publication tick even when no hit rectangle changed.
+        let mut targets = std::mem::take(&mut group.scratch_targets);
+        targets.clear();
         let origin = group.input.surface.rect;
         for (i, node) in t.tree.nodes.iter().enumerate() {
             let Some(card_index) = node.card_index else {
@@ -850,7 +854,8 @@ fn aggregate_inputs(t: &mut TreeRenderer, cards: &[Card]) {
                 });
             }
         }
-        if *group.input.state.targets.borrow() != targets {
+        let mut current = group.input.state.targets.borrow_mut();
+        if *current != targets {
             group.input.state.pressed.set(None);
             group.input.state.hovered.set(None);
             group
@@ -858,7 +863,10 @@ fn aggregate_inputs(t: &mut TreeRenderer, cards: &[Card]) {
                 .state
                 .layout_epoch
                 .set(group.input.state.layout_epoch.get().saturating_add(1));
-            group.input.state.targets.replace(targets);
+            let previous = std::mem::replace(&mut *current, targets);
+            group.scratch_targets = previous;
+        } else {
+            group.scratch_targets = targets;
         }
     }
 }
@@ -984,6 +992,7 @@ pub(super) fn present(
                 node,
                 input,
                 dirty: None,
+                scratch_targets: Vec::with_capacity(4),
             });
         }
         for group in &groups {
