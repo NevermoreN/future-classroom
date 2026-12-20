@@ -21,6 +21,7 @@ pub(super) struct TreeRenderer {
     unverified: bool,
     pub(super) card_count: usize,
     card_nodes: Vec<Option<usize>>,
+    child_nodes: Vec<Vec<usize>>,
     groups: Vec<Group>,
     backgrounds: Vec<(usize, Surface)>,
     special: Vec<usize>,
@@ -725,10 +726,8 @@ fn contents(
             blend(dst, area, s.dib.pixels(), Area::rect(s.rect), clip, 1.);
         }
     }
-    for (child, n) in t.tree.nodes.iter().enumerate() {
-        if n.parent == Some(node.key) {
-            paint(t, child, cards, dst, area, budget)?;
-        }
+    for &child in &t.child_nodes[index] {
+        paint(t, child, cards, dst, area, budget)?;
     }
     Ok(())
 }
@@ -1109,6 +1108,17 @@ pub(super) fn present(
                     }
                 }
                 nodes
+            },
+            child_nodes: {
+                let mut children = (0..source.nodes.len())
+                    .map(|_| Vec::new())
+                    .collect::<Vec<_>>();
+                for index in 0..source.nodes.len() {
+                    if let Some(parent) = parent_index(source, index)? {
+                        children[parent].push(index);
+                    }
+                }
+                children
             },
             groups,
             backgrounds,
