@@ -19,6 +19,9 @@ impl Backend {
         Ok(value)
     }
     fn https_manager(&self, lease: SessionLease) -> Result<(ActorContext, u64)> {
+        if lease.origin() != TrustedOrigin::Local {
+            return Err(unavailable());
+        }
         let identity = self.state()?;
         let (actor, generation) = self.actor(&identity, lease, SessionPurpose::Manage)?;
         identity

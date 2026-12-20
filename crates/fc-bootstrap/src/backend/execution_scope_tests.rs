@@ -1,7 +1,7 @@
 //! Request scopes on the real Backend and sole SQLite writer. Synthetic key
 //! material initializes an empty fixture; no authentication claim or KDF shortcut.
 use super::*;
-use fc_runtime::worker::{JobContext, JobError, Task, WorkerPool};
+use fc_runtime::worker::{JobContext, JobError, Rejection, Task, WorkerPool};
 use std::sync::{atomic::AtomicUsize, mpsc};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -205,18 +205,23 @@ fn actual_shared_worker_cancellation_fences_backend_scope_and_restores_next_requ
     let (release, held) = mpsc::channel();
     let cancelled_read = Arc::new(AtomicUsize::new(0));
     let restored = Arc::new(AtomicUsize::new(0));
-    let ticket = match pool.handle().try_submit(
-        RequestWork {
-            fixture: fixture.clone(),
-            entered,
-            release: held,
-            cancelled_read: cancelled_read.clone(),
-            restored: restored.clone(),
-        },
-        Instant::now() + Duration::from_secs(10),
-    ) {
-        Ok(ticket) => ticket,
-        Err(error) => panic!("unexpected request rejection {:?}", error.kind),
+    let due = Instant::now() + Duration::from_secs(10);
+    let mut task = RequestWork {
+        fixture: fixture.clone(),
+        entered,
+        release: held,
+        cancelled_read: cancelled_read.clone(),
+        restored: restored.clone(),
+    };
+    let ticket = loop {
+        match pool.handle().try_submit(task, due) {
+            Ok(ticket) => break ticket,
+            Err(error) if error.kind == Rejection::Busy && Instant::now() < due => {
+                task = error.task;
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("unexpected request rejection {:?}", error.kind),
+        }
     };
     seen.recv_timeout(Duration::from_secs(3)).unwrap();
     ticket.cancel();

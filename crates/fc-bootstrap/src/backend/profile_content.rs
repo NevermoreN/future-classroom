@@ -694,7 +694,7 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fc_domain::{layout::*, profile::LayoutDocument};
+    use fc_domain::layout::*;
     use fc_ports::{prepare_profile_content, ProfileContentPreparation, ProfileContentStatus};
     use fc_presentation::scene::ContentTextSource;
     use std::{
@@ -787,7 +787,8 @@ mod tests {
                 .0
                 .active_principal
                 .store(lease.principal_id().get(), Ordering::Release);
-            let mut layout = LayoutDocument::default();
+            let current = backend.read_public_layout(lease).unwrap();
+            let mut layout = current.layout.clone();
             let node_id = layout.allocate_id().unwrap();
             let outlet = layout
                 .tree
@@ -798,6 +799,10 @@ mod tests {
             let removed = outlet.children.remove(0);
             outlet.children.push(node_id);
             layout.tree.nodes.retain(|node| node.id != removed);
+            layout
+                .tree
+                .canvas_frames
+                .retain(|frame| frame.node_id != removed);
             layout.tree.nodes.push(LayoutNode {
                 id: node_id,
                 kind: NodeKind::Widget(match kind {
@@ -817,10 +822,10 @@ mod tests {
                     |backend| {
                         backend.save_public_layout(
                             lease,
-                            Revision::default(),
-                            Revision::default(),
+                            current.layout.revision,
+                            current.display.revision,
                             layout,
-                            DisplaySettings::default(),
+                            current.display,
                         )
                     },
                 )

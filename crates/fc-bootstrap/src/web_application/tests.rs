@@ -1168,7 +1168,10 @@ fn web_global_admin_updates_display_with_cas_and_identity_excludes_credential_me
     let revision = field(&original.body, "revision");
     let start = json.find("\"data\":").unwrap() + 7;
     let candidate = &json[start..json.len() - 1];
-    let changed = candidate.replace("\"glassSurfacePercent\":3", "\"glassSurfacePercent\":9");
+    let marker = "\"glassSurfacePercent\":";
+    let value_start = candidate.find(marker).unwrap() + marker.len();
+    let value_end = value_start + candidate[value_start..].find(',').unwrap();
+    let changed = format!("{}9{}", &candidate[..value_start], &candidate[value_end..]);
     let body = format!(
         r#"{{"schemaVersion":1,"expectedRevision":"{revision}","action":"save","candidate":{changed}}}"#
     );
@@ -1202,29 +1205,22 @@ fn web_content_text_publish_clear_and_exact_undo_use_existing_public_node_writer
     let current = fixture.backend.read_public_layout(admin).unwrap();
     let mut candidate = current.layout.clone();
     let node = LayoutNodeId::new(candidate.node_id_high_water + 1).unwrap();
-    let group = LayoutNodeId::new(node.get() + 1).unwrap();
-    candidate.node_id_high_water = group.get();
     let outlet = candidate
         .tree
         .nodes
         .iter_mut()
         .find(|n| matches!(n.kind, NodeKind::Outlet { .. }))
         .unwrap();
-    let mut children = std::mem::replace(&mut outlet.children, vec![group]);
-    children.push(node);
-    candidate.tree.nodes.push(LayoutNode {
-        id: group,
-        kind: NodeKind::Container(fc_domain::layout::ContainerSettings {
-            flow: fc_domain::layout::Flow::Column,
-            padding: 8,
-            gap: 8,
-            width: fc_domain::layout::AxisSize::Fixed(500),
-            height: fc_domain::layout::AxisSize::Fixed(800),
-            group_opacity_percent: 100,
-            material: Some(fc_domain::layout::GlassMaterial::default()),
-        }),
-        children,
-    });
+    let removed = outlet.children.first().copied().unwrap();
+    outlet.children = vec![node];
+    candidate
+        .tree
+        .nodes
+        .retain(|existing| existing.id != removed);
+    candidate
+        .tree
+        .canvas_frames
+        .retain(|frame| frame.node_id != removed);
     candidate.tree.nodes.push(LayoutNode {
         id: node,
         kind: NodeKind::Widget(WidgetKind::SubjectText),

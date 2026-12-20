@@ -3156,18 +3156,19 @@ mod tests {
             .unwrap();
         let mut draft = service.0.read_display(admin).unwrap();
         draft.clock_mode = ClockMode::Digital12;
+        let expected_revision = draft.revision;
         let saved = service
             .0
             .test_native_command(
                 fc_ports::command_window::CommandFamily::Display,
                 Some(admin),
                 SessionPurpose::Manage,
-                |backend| backend.save_display(admin, Revision::default(), draft.clone()),
+                |backend| backend.save_display(admin, expected_revision, draft.clone()),
             )
             .unwrap();
-        assert_eq!(saved.revision, Revision::new(1));
+        assert_eq!(saved.revision, expected_revision.next().unwrap());
         assert!(
-            matches!(service.0.test_native_command(fc_ports::command_window::CommandFamily::Display, Some(admin), SessionPurpose::Manage, |backend| backend.save_display(admin,Revision::default(),draft)),Err(BackendError::Display(DisplayRepositoryError::Domain(DisplayError::RevisionConflict{current})))if current==Revision::new(1))
+            matches!(service.0.test_native_command(fc_ports::command_window::CommandFamily::Display, Some(admin), SessionPurpose::Manage, |backend| backend.save_display(admin,expected_revision,draft)),Err(BackendError::Display(DisplayRepositoryError::Domain(DisplayError::RevisionConflict{current})))if current==saved.revision)
         );
         service
             .0
