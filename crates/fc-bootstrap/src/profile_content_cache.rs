@@ -218,21 +218,22 @@ impl TextFrame {
         if snapshots.len() > MAX_VISIBLE_LEAVES {
             return false;
         }
-        let texts: Vec<_> = snapshots
+        let text_count = snapshots
             .iter()
-            .filter_map(|snapshot| match snapshot.content {
-                PublishedContentDescriptor::Text { sha256, .. } => Some(Key {
-                    slot: snapshot.slot,
-                    revision: snapshot.revision,
-                    sha256,
-                }),
-                _ => None,
-            })
-            .collect();
-        texts.len() == self.entries.len()
-            && texts
+            .filter(|snapshot| matches!(snapshot.content, PublishedContentDescriptor::Text { .. }))
+            .count();
+        text_count == self.entries.len()
+            && snapshots
                 .iter()
-                .all(|key| self.entries.iter().any(|entry| entry.key == *key))
+                .filter_map(|snapshot| match snapshot.content {
+                    PublishedContentDescriptor::Text { sha256, .. } => Some(Key {
+                        slot: snapshot.slot,
+                        revision: snapshot.revision,
+                        sha256,
+                    }),
+                    _ => None,
+                })
+                .all(|key| self.entries.iter().any(|entry| entry.key == key))
     }
     /// Inline descriptors/Arc handles only. Every full UTF8 body is separately
     /// accounted until the final strong Arc dies, including Scene/native owners.
