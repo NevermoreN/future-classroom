@@ -1180,6 +1180,7 @@ pub(super) fn present(
             return Ok(PresentOutcome::Offscreen);
         }
         let restoring = renderer.hidden;
+        let restoring_inputs = renderer.input_hidden && !restoring;
         for group in &mut t.groups {
             if !publication_allowed(scene, guard)? {
                 return Ok(PresentOutcome::Hidden);
@@ -1271,6 +1272,23 @@ pub(super) fn present(
             }
             renderer.hidden = false;
         }
+        if restoring_inputs {
+            for group in &t.groups {
+                if !publication_allowed(scene, guard)? {
+                    return Ok(PresentOutcome::Hidden);
+                }
+                group.input.surface.window.show_resident()?;
+            }
+            for index in &t.special {
+                if let Some(input) = &renderer.cards[*index].input {
+                    if !publication_allowed(scene, guard)? {
+                        return Ok(PresentOutcome::Hidden);
+                    }
+                    input.surface.window.show_resident()?;
+                }
+            }
+        }
+        renderer.input_hidden = false;
         renderer.repair_layer()?;
         Ok(if changed || updated || restoring {
             PresentOutcome::Published

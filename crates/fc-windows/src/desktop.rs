@@ -1053,6 +1053,7 @@ pub struct DesktopRenderer {
     _apartment: Apartment,
     hidden_probe: bool,
     hidden: bool,
+    input_hidden: bool,
     system_ink: Option<Rgb>,
     system_colors_dirty: bool,
     layer_dirty: bool,
@@ -1314,6 +1315,7 @@ impl DesktopRenderer {
             _apartment: a,
             hidden_probe,
             hidden: true,
+            input_hidden: false,
             system_ink: None,
             system_colors_dirty: true,
             layer_dirty: true,
@@ -1404,6 +1406,7 @@ impl DesktopRenderer {
                 input.hide();
             }
         }
+        self.input_hidden = true;
         self.metrics.input_regions = 0;
     }
     pub fn hide(&mut self) {
@@ -1425,6 +1428,7 @@ impl DesktopRenderer {
             }
         }
         self.hidden = true;
+        self.input_hidden = false;
         self.layer_dirty = true;
         self.metrics.visible_windows = 0;
         self.metrics.input_regions = 0;
@@ -1765,6 +1769,7 @@ impl DesktopRenderer {
             return Ok(PresentOutcome::Offscreen);
         }
         let restoring = self.hidden;
+        let restoring_inputs = self.input_hidden && !restoring;
         for index in 0..self.cards.len() {
             if self.cards[index].source.component_alpha == 0. {
                 continue;
@@ -1885,6 +1890,18 @@ impl DesktopRenderer {
             }
             self.hidden = false;
         }
+        if restoring_inputs {
+            for card in &self.cards {
+                if let Some(input) = &card.input {
+                    if !publication_allowed(scene, guard)? {
+                        self.hide();
+                        return Ok(PresentOutcome::Hidden);
+                    }
+                    input.surface.window.show_resident()?;
+                }
+            }
+        }
+        self.input_hidden = false;
         self.repair_layer()?;
         self.refresh_metrics();
         Ok(if changed || updated || restoring {
@@ -3727,6 +3744,18 @@ mod tests {
         let visible = renderer.last_metrics().visible_windows;
         let drawn = renderer.last_metrics().drawn_frames;
         assert!(visible > 0);
+        let input_regions = renderer.last_metrics().input_regions;
+        let uploaded = renderer.last_metrics().uploaded_frames;
+        renderer.revoke_input_keep_pixels();
+        assert_eq!(renderer.last_metrics().input_regions, 0);
+        assert_eq!(
+            renderer
+                .present(&scene, now, &guard(&gate, scene.generation))
+                .unwrap(),
+            PresentOutcome::Unchanged
+        );
+        assert_eq!(renderer.last_metrics().input_regions, input_regions);
+        assert_eq!(renderer.last_metrics().uploaded_frames, uploaded);
         for revision in 6..=9 {
             let previous_guard = guard(&gate, scene.generation);
             let prepared = publisher
