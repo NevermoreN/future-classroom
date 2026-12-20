@@ -20,6 +20,7 @@ pub(super) struct TreeRenderer {
     system_ink: Option<Rgb>,
     unverified: bool,
     pub(super) card_count: usize,
+    card_nodes: Vec<Option<usize>>,
     groups: Vec<Group>,
     backgrounds: Vec<(usize, Surface)>,
     special: Vec<usize>,
@@ -1078,6 +1079,19 @@ pub(super) fn present(
             system_ink: renderer.system_ink,
             unverified: scene.public_calendar_unverified,
             card_count: scene.cards.len(),
+            card_nodes: {
+                let mut nodes = vec![None; scene.cards.len()];
+                for (node_index, node) in source.nodes.iter().enumerate() {
+                    if let Some(card_index) = node.card_index {
+                        if let Some(slot) = nodes.get_mut(card_index) {
+                            if slot.is_none() {
+                                *slot = Some(node_index);
+                            }
+                        }
+                    }
+                }
+                nodes
+            },
             groups,
             backgrounds,
             special,
@@ -1126,11 +1140,10 @@ pub(super) fn present(
         for (index, card) in renderer.cards.iter_mut().enumerate() {
             refresh_hover(card);
             let effective = if index < t.card_count {
-                t.tree
-                    .nodes
-                    .iter()
-                    .find(|n| n.card_index == Some(index))
-                    .map_or(0., |n| n.effective_opacity)
+                t.card_nodes
+                    .get(index)
+                    .and_then(|node| node.map(|node| t.tree.nodes[node].effective_opacity))
+                    .unwrap_or(0.)
             } else {
                 card.source.component_alpha
             };
@@ -1181,10 +1194,9 @@ pub(super) fn present(
         }
         for (card, patch) in patches {
             let node = t
-                .tree
-                .nodes
-                .iter()
-                .position(|n| n.card_index == Some(card))
+                .card_nodes
+                .get(card)
+                .and_then(|node| *node)
                 .ok_or_else(invalid)?;
             for group in 0..t.groups.len() {
                 if descendant(&t.tree, node, t.groups[group].node) {
