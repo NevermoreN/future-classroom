@@ -25,7 +25,7 @@ export default function RepairPanel({ boot }: { boot: RepairBoot }) {
     } catch (error) { if (live.current && operation.current === controller) failure(error) }
     finally { if (operation.current === controller) operation.current = null }
   }
-  useEffect(() => { live.current = true; void beginRepairSession(api, boot).then(value => { if (live.current) { credential.current = value; setReady(true); setNotice('修复入口已确认，请先读取影响范围。'); void read(false) } }).catch(error => { if (live.current) failure(error) }); return () => { live.current = false; operation.current?.abort() } }, [api, boot])
+  useEffect(() => { live.current = true; const lifecycle = new AbortController(); void beginRepairSession(api, boot, lifecycle.signal).then(value => { if (live.current) { credential.current = value; setReady(true); setNotice('修复入口已确认，请先读取影响范围。'); void read(false) } }).catch(error => { if (live.current) failure(error) }); return () => { live.current = false; lifecycle.abort(); operation.current?.abort() } }, [api, boot])
   useEffect(() => {
     if (!ready || closed) return
     let timer: number | undefined

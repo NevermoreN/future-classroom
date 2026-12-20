@@ -40,6 +40,15 @@ describe('administrator workflows', () => {
     await expect(beginRepairSession(api, { capability: '4d'.repeat(32) })).resolves.toEqual(credentials)
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+  it('cancels a repair capability exchange with the page lifecycle', async () => {
+    const fetcher = vi.fn<typeof fetch>((_input, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError')), { once: true })
+    }))
+    const api = new RepairHttpApi(base, fetcher), lifecycle = new AbortController(), pending = beginRepairSession(api, { capability: '5e'.repeat(32) }, lifecycle.signal)
+    lifecycle.abort()
+    await expect(pending).rejects.toThrow()
+    expect((fetcher.mock.calls[0]![1]!.signal as AbortSignal).aborted).toBe(true)
+  })
   it('groups outlet content once and does not offer fixed widgets inside it', () => {
     expect(allowedLayoutAdditions(layout, '1', 'public')).not.toContain('subject_text'); expect(allowedLayoutAdditions(layout, '2', 'public')).not.toContain('clock')
     const added = appendLayoutNode(layout, '2', 'subject_text', 'public'), wrapper = added.value.nodes.find(n => n.kind === 'container')!

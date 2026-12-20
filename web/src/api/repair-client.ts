@@ -31,19 +31,19 @@ export class RepairHttpApi {
       const value = await readJson(response, owner.signal); if (!response.ok) throw new ApiError(response.status, errorCode(value)); if (response.status !== 200) throw new ProtocolFault(); return value
     } catch (error) { if (signal.aborted) throw abortError(); if (error instanceof ApiError || error instanceof ProtocolFault) throw error; throw new NetworkFault() } finally { clearTimeout(timer); signal.removeEventListener('abort', abort) }
   }
-  async exchange(capability: string): Promise<RepairCredential> { const result = adminEnvelope(await this.request('session', undefined, { schemaVersion: 1, capability: secret(capability) }, new AbortController().signal), value => { object(value); return { session: secret(value.session), csrf: secret(value.csrf) } }); try { sessionStorage.setItem(storageKey, JSON.stringify(result.data)) } catch { /* Current-page credential remains in memory. */ } return result.data }
+  async exchange(capability: string, signal?: AbortSignal): Promise<RepairCredential> { const owner = signal ?? new AbortController().signal; const result = adminEnvelope(await this.request('session', undefined, { schemaVersion: 1, capability: secret(capability) }, owner), value => { object(value); return { session: secret(value.session), csrf: secret(value.csrf) } }); try { sessionStorage.setItem(storageKey, JSON.stringify(result.data)) } catch { /* Current-page credential remains in memory. */ } return result.data }
   async read(credential: RepairCredential, signal: AbortSignal): Promise<RepairStatus> { return adminEnvelope(await this.request('status', credential, undefined, signal), value => { object(value); return status(value.status) }).data }
   async act(credential: RepairCredential, action: 'review' | 'confirm' | 'cancel' | 'exit', sequence: string | undefined, signal: AbortSignal): Promise<RepairStatus> { const input = action === 'confirm' ? { schemaVersion: 1, sequence: decimal(sequence), reviewedScope: true, understoodDeletion: true, understoodNewIdentity: true } : { schemaVersion: 1 }; return adminEnvelope(await this.request(action, credential, input, signal), value => { object(value); return status(value.status) }).data }
 }
 const exchanges = new WeakMap<RepairBoot, Promise<RepairCredential>>()
-export function beginRepairSession(api: RepairHttpApi, boot: RepairBoot): Promise<RepairCredential> {
+export function beginRepairSession(api: RepairHttpApi, boot: RepairBoot, signal?: AbortSignal): Promise<RepairCredential> {
   if (boot.credential) return Promise.resolve(boot.credential)
   const existing = exchanges.get(boot)
   if (existing) return existing
   const capability = boot.capability
   delete boot.capability
   if (!capability) return Promise.reject(new ProtocolFault('一次性修复授权尚未确认，请重新从本机启动修复入口。'))
-  const pending = api.exchange(capability).catch(error => { exchanges.delete(boot); throw error })
+  const pending = api.exchange(capability, signal).catch(error => { exchanges.delete(boot); throw error })
   exchanges.set(boot, pending)
   return pending
 }
