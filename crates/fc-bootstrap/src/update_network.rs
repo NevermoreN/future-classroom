@@ -707,6 +707,27 @@ mod tests {
         assert!(candidate.retry_after >= before + Duration::from_secs(60));
     }
 
+    #[test]
+    fn configuration_change_revokes_previous_repository() {
+        let control = NetworkControl::new();
+        let repository = PublishedRepository::new(
+            OwnedMetadata {
+                roots: Vec::new(),
+                timestamp: b"{}".to_vec(),
+                snapshot: b"{}".to_vec(),
+                targets: b"{}".to_vec(),
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        control.publish(Some(repository)).unwrap();
+        assert!(control.0.lock().unwrap().repository.is_some());
+
+        control.set_configuration(None).unwrap();
+
+        assert!(control.0.lock().unwrap().repository.is_none());
+    }
+
     /// Real native TLS and sockets; the file-port fixture is memory-only so the
     /// test cannot mutate a classroom cache or execute an installer.
     #[test]
