@@ -24,8 +24,9 @@ export function aboutInfo(raw: unknown): AboutInfo {
 export default function About() {
   const [info, setInfo] = useState<AboutInfo | null>(null)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
-  const reload = useRef<(() => void) | null>(null), active = useRef<AbortController | null>(null)
+  const reload = useRef<(() => void) | null>(null), active = useRef<AbortController | null>(null), live = useRef(true)
   useEffect(() => {
+    live.current = true
     const lifecycle = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined, stopped = false, inFlight = false, failures = 0, request: AbortController | null = null
     const schedule = (delay: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void load() }, delay) }
@@ -40,22 +41,22 @@ export default function About() {
         const response = await fetch(new URL('about', trustedApiBase(import.meta.env.BASE_URL, window.location.href)), { signal: current.signal, credentials: 'omit', cache: 'no-store', redirect: 'error' })
         if (!response.ok) throw new Error('读取失败')
         const next = aboutInfo(await readJson(response, current.signal))
-        if (!current.signal.aborted && !lifecycle.signal.aborted) { setInfo(next); setError(''); failures = 0 }
+        if (live.current && !current.signal.aborted && !lifecycle.signal.aborted) { setInfo(next); setError(''); failures = 0 }
       } catch {
-        if (!lifecycle.signal.aborted && active.current === current) { failures++; setError(timedOut ? '连接超时，正在稍后重试。' : '暂时无法连接未来教室。如果正在安装更新，程序重新启动后此页会自动恢复。') }
+        if (live.current && !lifecycle.signal.aborted && active.current === current) { failures++; setError(timedOut ? '连接超时，正在稍后重试。' : '暂时无法连接未来教室。如果正在安装更新，程序重新启动后此页会自动恢复。') }
       } finally {
         clearTimeout(timeout)
         if (request === current) request = null
         if (active.current === current) active.current = null
         inFlight = false
-        if (!stopped && !lifecycle.signal.aborted) schedule(document.visibilityState === 'visible' ? Math.min(30000, 3000 * 2 ** Math.min(failures, 3)) : 10000)
+        if (live.current && !stopped && !lifecycle.signal.aborted) schedule(document.visibilityState === 'visible' ? Math.min(30000, 3000 * 2 ** Math.min(failures, 3)) : 10000)
       }
     }
     const wake = () => { if (document.visibilityState === 'visible') { failures = 0; schedule(0) } }
     reload.current = wake
     document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake)
     void load()
-    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); lifecycle.abort(); request?.abort(); active.current?.abort(); active.current = null; reload.current = null }
+    return () => { live.current = false; stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); lifecycle.abort(); request?.abort(); active.current?.abort(); active.current = null; reload.current = null }
   }, [])
   async function check() {
     if (!info?.actionToken || busy) return
@@ -68,8 +69,10 @@ export default function About() {
       if (base.protocol !== 'https:') throw new ProtocolFault()
       const response = await fetch(new URL('about/check', base), { method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'X-FC-Update': info.actionToken }, body: JSON.stringify({ schemaVersion: 1 }) })
       if (!response.ok) throw new Error('请求未确认')
-      setInfo(aboutInfo(await readJson(response, controller.signal))); reload.current?.()
-    } catch { if (active.current === controller) setError('更新检查尚未确认，请查看下方状态。程序重启后会自动重新连接。') }
+      const next = aboutInfo(await readJson(response, controller.signal))
+      if (!live.current || controller.signal.aborted || active.current !== controller) return
+      setInfo(next); reload.current?.()
+    } catch { if (live.current && active.current === controller) setError('更新检查尚未确认，请查看下方状态。程序重启后会自动重新连接。') }
     finally { clearTimeout(timer); if (active.current === controller) { active.current = null; setBusy(false) } }
   }
   return <main id="main-content" className="about-page"><Card className="about-card"><CardHeader><CardTitle role="heading" aria-level={1}>关于未来教室</CardTitle><CardDescription>查看本机版本与更新状态</CardDescription></CardHeader><CardContent>

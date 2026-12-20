@@ -20,7 +20,7 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
   const [info, setInfo] = useState<Status | null>(null), [draft, setDraft] = useState<Policy | null>(null)
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [uncertain, setUncertain] = useState(false)
   const [group, setGroup] = useState(''), [exported, setExported] = useState(''), [file, setFile] = useState<File | null>(null), [progress, setProgress] = useState(0)
-  const active = useRef<AbortController | null>(null), uploadToken = useRef<string | null>(null), groupRead = useRef(0)
+  const active = useRef<AbortController | null>(null), uploadToken = useRef<string | null>(null), groupRead = useRef(0), live = useRef(true)
   const base = () => trustedApiBase(import.meta.env.BASE_URL, window.location.href)
   async function request(path: string, signal: AbortSignal, input?: unknown, binary?: Blob): Promise<unknown> {
     if (base().protocol !== 'https:') throw new ProtocolFault()
@@ -34,11 +34,12 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
   }
   async function load(signal: AbortSignal, resetDraft = false, canCommit: () => boolean = () => true) {
     const next = status(await request('updates/status', signal))
-    if (!canCommit()) return
+    if (!live.current || signal.aborted || !canCommit()) return
     setInfo(next)
     if (resetDraft) setDraft({ enabled: next.enabled, download: next.download, share: next.share, installMode: next.installMode })
   }
   useEffect(() => {
+    live.current = true
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined, stopped = false, polling = false, failures = 0, initialLoad = true
     const schedule = (delay: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void poll() }, delay) }
@@ -65,7 +66,7 @@ export default function SoftwareUpdates({ session, onRevoked }: { session: Sessi
     const wake = () => { if (document.visibilityState === 'visible') { failures = 0; schedule(0) } }
     document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake)
     void poll(true)
-    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); controller.abort(); active.current?.abort(); active.current = null }
+    return () => { live.current = false; stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); controller.abort(); active.current?.abort(); active.current = null }
   }, [])
   async function perform(action: (signal: AbortSignal) => Promise<void>) {
     if (busy || uncertain) return
